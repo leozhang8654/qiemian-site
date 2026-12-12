@@ -1,0 +1,37 @@
+/* 切面：深紫黑底，八十年代磷光终端（绿 #39ff7a、琥珀 #ffb000），Noto Serif SC 标题 + Noto Sans SC 正文 */
+:root{color-scheme:dark;--bg:#0b0912;--ink:#ece7f3;--mut:#a69fb8;--glass:#5ff2d6;--phos:#39ff7a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+h3{font-family:"Noto Serif SC",serif;line-height:1.15;margin:0}
+p{margin:0 0 12px}
+.mut{color:var(--mut)}
+.small{font-size:14px;color:var(--mut)}
+button{font:inherit;font-size:15px;color:var(--ink);background:#1b1628;border:1px solid #3a3152;border-radius:999px;min-height:44px;padding:0 16px;cursor:pointer}
+button:hover{border-color:var(--glass)}
+button:focus-visible{outline:2px solid var(--glass);outline-offset:2px}
+/* 滚动驱动：.scrolly 的高度就是整段动画的滚动长度 */
+.scrolly{position:relative;height:740vh}
+.pin{position:sticky;top:0;height:100svh}
+.stage{position:relative;height:100%;overflow:hidden;background:#020402 url(/img/poster.jpg) center/cover}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.load{position:absolute;left:16px;bottom:16px;font-size:14px;background:rgba(0,0,0,.6);padding:6px 12px;border-radius:8px}
+.hud{position:absolute;left:12px;right:12px;top:12px;display:flex;justify-content:space-between;gap:10px;align-items:flex-start;z-index:2}
+.hud button{background:rgba(5,12,7,.72);border-color:#1f4a2c;min-height:40px;font-size:14px;padding:0 13px;backdrop-filter:blur(4px)}
+/* 阶段按钮是给 Direct mode 用的跳转，平时不显示 */
+.hud .chips{display:none;flex-wrap:wrap;gap:6px}
+body.is-directing .hud .chips{display:flex}
+.hud .chip.on{background:var(--phos);color:#031005;border-color:var(--phos)}
+#skip{margin-left:auto}
+.bar{position:absolute;z-index:2;left:0;right:0;bottom:0;height:3px;background:rgba(57,255,122,.12)}
+.bar i{display:block;height:100%;width:0;background:var(--phos);box-shadow:0 0 8px var(--phos)}
+/* 切片的名字（proto.js 生成） */
+.slab{position:absolute;left:0;top:0;pointer-events:none;color:#fff;font-size:13px;white-space:nowrap;text-shadow:0 0 8px #000;transition:opacity .3s}
+.slab b{font-weight:700;color:var(--phos)}
+.slab i{font-style:normal;display:none;margin-left:6px;font-size:15px}
+.slab span{margin-left:6px;color:var(--mut)}
+.slab.on i{display:inline}
+/* 点中一片后的说明 */
+.panel{position:absolute;right:16px;top:64px;z-index:3;width:min(340px,calc(100% - 32px));background:rgba(12,10,20,.88);border:1px solid #3a3152;border-radius:12px;padding:18px;backdrop-filter:blur(10px);display:none}
+.panel.on{display:block}
+.panel h3{font-size:24px;margin:4px 0 8px}
+.ctrl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:6px}

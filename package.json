@@ -1,0 +1,20 @@
+{
+  "name": "qiemian-site",
+  "version": "0.2.0",
+  "description": "切面：Leo 的个人网站主页（滚动驱动的 3D 原型和设计方案）",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "direct": "vite --open \"/?direct\"",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "tweakpane": "^4.0.5",
+    "vite": "^6.4.6"
+  }
+}

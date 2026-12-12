@@ -1,0 +1,94 @@
+/* Direct mode：只在开发服务器里有的调设计工具，样子和网站本身分开。从音乐网站移植。 */
+.direct-panel {
+  position: fixed; top: 12px; right: 12px; z-index: 10010; width: 300px;
+  max-height: calc(100vh - 24px); overflow: auto;
+  font: 12px/1.4 ui-sans-serif, system-ui, "Noto Sans SC", sans-serif; color: #e9e6df;
+  background: rgb(20 19 18 / .92); border: 1px solid rgb(255 255 255 / .12); border-radius: 10px;
+  backdrop-filter: blur(10px); box-shadow: 0 12px 40px rgb(0 0 0 / .45);
+}
+.direct-panel .tp-rotv { box-shadow: none; border-radius: 10px 10px 0 0; }
+.direct-panel[hidden] { display: none; }
+
+.direct-layer { position: fixed; inset: 0; z-index: 10000; display: none; }
+.direct-layer[data-mode="pin"] { display: block; cursor: crosshair; }
+.direct-layer[data-mode="free"] { display: block; cursor: grab; outline: 2px solid #ff3b6b; outline-offset: -2px; }
+
+.direct-pins { position: fixed; inset: 0; z-index: 10001; pointer-events: none; }
+.direct-pin {
+  position: absolute; translate: -50% -50%; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px;
+  display: grid; place-items: center; pointer-events: auto; cursor: help;
+  font: 600 11px/1 ui-monospace, monospace; color: #fff; background: #ff3b6b; box-shadow: 0 0 0 3px rgb(255 59 107 / .3);
+}
+
+.direct-banner {
+  position: fixed; left: 50%; bottom: 18px; translate: -50% 0; z-index: 10011; padding: 8px 14px; border-radius: 999px;
+  font: 500 12px/1.2 ui-sans-serif, system-ui, sans-serif; color: #fff; background: rgb(255 59 107 / .92); pointer-events: none;
+}
+.direct-banner[hidden] { display: none; }
+
+.direct-draft {
+  position: fixed; z-index: 10012; width: 280px; padding: 10px; border-radius: 10px;
+  font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; color: #e9e6df;
+  background: #1a1917; border: 1px solid #ff3b6b; box-shadow: 0 12px 40px rgb(0 0 0 / .5);
+}
+.direct-draft__about { margin: 0 0 6px; color: #ff8fa9; font-weight: 600; }
+.direct-draft textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; border-radius: 6px; border: 1px solid #3a3835;
+  background: #0f0e0d; color: inherit; font: inherit;
+}
+.direct-draft__row { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.direct-draft button, .direct-notes button {
+  font: inherit; color: inherit; background: #2a2826; border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer;
+}
+.direct-draft .is-primary { background: #ff3b6b; color: #fff; }
+
+.direct-notes__head { margin: 0; padding: 10px 12px 4px; color: #a7a39b; }
+.direct-notes { list-style: none; margin: 0; padding: 0 6px 8px; }
+.direct-notes li { display: flex; gap: 4px; margin-top: 4px; }
+.direct-notes__go { flex: 1; display: grid; grid-template-columns: 22px 1fr; gap: 0 6px; text-align: left; }
+.direct-notes__go b { grid-row: span 2; color: #ff3b6b; }
+.direct-notes__go small { color: #8d8981; }
+.direct-notes li.is-done .direct-notes__go { opacity: .5; }
+.direct-notes li.is-done .direct-notes__go b { color: #7fd1a8; }
+
+/* Move mode */
+.direct-moving .hud > *, .direct-moving .panel { pointer-events: auto !important; }
+.direct-moving, .direct-moving * { cursor: move !important; }
+.direct-moving .direct-panel, .direct-moving .direct-panel * { cursor: auto !important; }
+.direct-frame { position: fixed; z-index: 10005; pointer-events: none; outline: 1.5px dashed #ff3b6b; outline-offset: 4px; border-radius: 4px; }
+.direct-frame.is-picked { outline-style: solid; background: rgb(255 59 107 / .06); }
+.direct-frame[hidden] { display: none; }
+.direct-frame > span, .direct-frame__bar { position: absolute; left: var(--bar-x, -4px); bottom: calc(100% + 8px); }
+.direct-frame.is-under > span, .direct-frame.is-under .direct-frame__bar { bottom: auto; top: calc(100% + 8px); }
+.direct-frame.is-inside > span, .direct-frame.is-inside .direct-frame__bar { bottom: auto; top: 6px; }
+.direct-frame__bar { display: flex; align-items: center; gap: 6px; }
+.direct-frame span { padding: 3px 8px; border-radius: 4px; white-space: nowrap;
+  font: 500 11px/1.3 ui-sans-serif, system-ui, sans-serif; color: #fff; background: #ff3b6b; }
+
+.direct-notes li.is-question .direct-notes__go b, .direct-notes li.is-question small { color: #ffc24d; }
+.direct-notes__reply { grid-column: 2; margin-top: 4px; font-style: normal; color: #b9b5ad; line-height: 1.35; }
+.direct-notes li.is-done .direct-notes__go { opacity: .72; }
+
+
+/* Move tool: the reset button on the picked block. Text tool: its outline and its little form. */
+.direct-frame__reset { flex: none; white-space: nowrap; padding: 4px 9px; border: 0; border-radius: 4px; background: #fff; color: #14121a; font: 600 11px/1.2 ui-sans-serif, system-ui, sans-serif; pointer-events: auto; cursor: pointer !important; }
+.direct-frame__reset[hidden] { display: none; }
+.direct-texting, .direct-texting * { cursor: text !important; }
+.direct-texting .direct-panel, .direct-texting .direct-panel *, .direct-texting .direct-textbox, .direct-texting .direct-textbox * { cursor: auto !important; }
+.direct-textbox { position: fixed; z-index: 10010; width: 300px; padding: 12px; border-radius: 10px; background: #17151d; color: #f2eef7; border: 1px solid rgb(255 255 255 / .16); box-shadow: 0 18px 50px rgb(0 0 0 / .55); font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; }
+.direct-textbox[hidden] { display: none; }
+.direct-textbox__about { margin: 0 0 8px; color: #ff8fa9; }
+.direct-textbox textarea { width: 100%; box-sizing: border-box; padding: 8px; border-radius: 6px; border: 1px solid rgb(255 255 255 / .2); background: #0e0d12; color: inherit; font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; resize: vertical; }
+.direct-textbox textarea:disabled { opacity: .5; }
+.direct-textbox__row { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 8px; margin-top: 8px; }
+.direct-textbox__row select { width: 100%; padding: 5px 6px; border-radius: 6px; border: 1px solid rgb(255 255 255 / .2); background: #0e0d12; color: inherit; font: inherit; }
+.direct-textbox__size { display: grid; grid-template-columns: 1fr 42px; align-items: center; gap: 8px; }
+.direct-textbox__size input { width: 100%; accent-color: #ff3b6b; }
+.direct-textbox__buttons { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-top: 12px; }
+.direct-textbox__buttons [hidden] { display: none; }
+.direct-textbox button { padding: 6px 10px; border: 0; border-radius: 6px; background: rgb(255 255 255 / .12); color: inherit; font: 600 12px/1.2 ui-sans-serif, system-ui, sans-serif; cursor: pointer !important; }
+.direct-textbox .is-primary { background: #ff3b6b; color: #fff; }
+
+/* 面板开着时，把页面右上角的按钮和切片说明让出来 */
+body.is-directing .hud { right: 324px; }
+body.is-directing .panel { right: 324px; }

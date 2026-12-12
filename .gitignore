@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+
+# Direct mode 的截图（notes.json 保留）
+direction/shots/

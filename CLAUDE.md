@@ -36,6 +36,8 @@ npm run direct     # 开发服务器，打开 /?direct
 4. 改完就从 `notes.json` 删掉那条，并删掉它的截图；在对话里说明改了什么。需要负责人回答时留着它，设 `"status": "question"` 和简短的 `"reply"`（面板显示在备注下面）。标成 `"done"` 的备注，面板下次读取时服务器会自动清掉。
 5. 在浏览器面板里检查结果再汇报。
 
+代码在 GitHub 私有仓库 https://github.com/leozhang8654/qiemian-site（`main`）。还没有发布成网站。
+
 ## 文件
 
 - `index.html`：只有场景的骨架（舞台、右上角按钮、进度条、切片说明面板）。`src/style.css`：页面样式。

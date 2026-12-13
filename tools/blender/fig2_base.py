@@ -1,9 +1,9 @@
 # fig2_base.py — the neutral rest body of the mannequin.
 #
 # Starts from the MakeHuman base (see fig2_mh.py), an even female/male mix, and removes what
-# makes it a particular person: eyes, nose, mouth and ears are taken out and the whole head
-# becomes one smooth, egg-like surface (round_head: a fitted, gently bent surface, so the face
-# continues the skull and the jaw; head_snap puts the subdivided head exactly on it), the chest
+# makes it a particular person: eyes, nose, mouth and ears are taken out and refilled with
+# calm patches (optionally the whole head becomes one smooth egg-like surface: round_head and
+# head_snap, off by default, see ROUND_HEAD), the chest
 # is flattened, navel and groin are closed over, nails are smoothed away, the five toes are
 # replaced by a single toe cap with a round nose, and the trunk is calmed (small anatomy out,
 # large forms kept). Topology stays one closed, all-polygon surface, and every vertex keeps
@@ -17,10 +17,8 @@ from fig2_geom import Topo, unit, smoothstep, smooth, taubin, taubin_normal, smo
 
 HEIGHT = 1.78             # standing height, metres
 MALE_SHARE = 0.62         # of the shape mix: narrow hips and level shoulders, neither sex's chest or pelvis
-# The build. The owner found the average build too heavy ("太壮") and asked for a young person's
-# frame: lean, light limbs, little muscle bulk (then 0.22 / 0.12); then a step thinner still
-# ("再瘦一点"): slender and young, not gaunt, which is the 0.12 / 0.04 set here. MakeHuman's
-# scales, 0.5 = average, 0 = least. Below about 0.10 / 0.02 the waist pinches in and the pelvis
+# The build: a young person's frame, slender but not gaunt (lean, light limbs, little muscle
+# bulk). MakeHuman's scales, 0.5 = average, 0 = least. Below about 0.10 / 0.02 the waist pinches in and the pelvis
 # starts to show.
 MUSCLE = 0.12
 WEIGHT = 0.04
@@ -34,7 +32,9 @@ FACE_BOTTOM = 0.084
 # The rounded head (round_head): seen from a centre this far (y, z) from the middle of the ears,
 # the head's radius is a smooth function up to this degree, bent this little; the face window
 # (half width in degrees round the front, and its lower and upper edge) is left out of the fit.
-ROUND_HEAD = True
+# The head keeps its refilled face, with brow and jaw: the fully rounded egg head reads too blank.
+# ROUND_HEAD = True switches the egg head on.
+ROUND_HEAD = False
 HEAD_C = (-0.006, 0.010)
 HEAD_SH = 8
 HEAD_SMOOTH = 0.3
@@ -314,6 +314,13 @@ def head_surface(hs, e):
     return hs['c'] + e * (B @ hs['coef'])[:, None]
 
 
+def head_keep(R, W):
+    """How much of each point belongs to the rigid head (0..1). The body-wide smoothing after
+    subdivision leaves these alone, so the face keeps the shape it was given in build_rest."""
+    cols = [R['names'].index(n) for n in R['head_fam']]
+    return smoothstep(HEAD_RIGID[0], HEAD_RIGID[1], W[:, cols].sum(axis=1))
+
+
 def head_snap(R, X, W):
     """After subdivision: the rigid part of the head put exactly onto the fitted surface, with
     that surface's own normals. Subdividing an uneven grid (the face patch is finer than the
@@ -322,7 +329,7 @@ def head_snap(R, X, W):
     (0..1) says how much of X' and N to take."""
     hs = R.get('head_sh')
     if hs is None:
-        return X.copy(), np.zeros_like(X), np.zeros(len(X))
+        return X.copy(), np.zeros_like(X), np.zeros(len(X))   # no rounded head: nothing to snap
     cols = [R['names'].index(n) for n in hs['fam']]
     wh = W[:, cols].sum(axis=1)
     share = smoothstep(HEAD_RIGID[0], HEAD_RIGID[1], wh)
@@ -791,7 +798,7 @@ def build_rest(root, log=print):
         head_sh = dict(c=(head_sh['c'] - [0, 0, zmin]) * s, coef=head_sh['coef'] * s, fam=head_fam)
     topo = Topo(len(V), F)
     log(f'  rest body: {len(V)} verts, {len(F)} faces, volume {topo.volume(V) * 1000:.1f} l, height {V[:, 2].max():.3f}')
-    return dict(V=V, F=F, W=W, names=names2, bones=bones, landmarks=lm, tag=t, head_sh=head_sh)
+    return dict(V=V, F=F, W=W, names=names2, bones=bones, landmarks=lm, tag=t, head_sh=head_sh, head_fam=head_fam)
 
 
 def save_rest(R, path):

@@ -258,7 +258,7 @@ export function tier(g, ctx, pts, y0, y1, st, o = {}) {
   }
   if (!o.noRoof) roof(g, pts, y1, lod, o.roofMat, o.parapet ?? (lod === 0 ? 1.1 : 0));
   if (o.under) g.poly(pts, y0, false, st.clad === MAT.GLASS ? MAT.METAL : st.clad, 0, 0.35);
-  // 线框：转角、屋顶，加上一层层的楼板线。线框阶段的城市就是靠这些白绿色的线读出体量的（负责人要的 Matrix 式的线条城市），
+  // 线框：转角、屋顶，加上一层层的楼板线。线框阶段的城市就是靠这些白绿色的线读出体量的（Matrix 式的线条城市），
   // 所以近处每两层一道、中景每三层、远景每六层；太稀就只剩几个空盒子。
   if (ctx.lines && st.k !== 'louver' && y1 - y0 > 4) {
     const L = ctx.lines, every = lod === 0 ? 2 : lod === 1 ? 3 : 6;

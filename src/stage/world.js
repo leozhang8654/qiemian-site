@@ -78,7 +78,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
   // 停下来的那个画面是城市的主镜头：塔在画面中上部，放射大道从四面汇向它，城市一直铺到地平线，地平线在画面最上面一条。
   const keys0 = [
     // 开场：镜头在人的左前方、略高，略微俯视。人在画面右侧三分之一，身后是玻璃转角和脚下铺开的城市；面前留空放题目
-    [0.0, RL(-1.92, 1.43, -3.63), RL(FT[0] + 0.18, 0.73, FT[2] + 0.22), 30],  // 整个人连同脚和落在地毯上的影子都在画面里，四周再留一点房间（负责人说原来贴得太近）
+    [0.0, RL(-1.92, 1.43, -3.63), RL(FT[0] + 0.18, 0.73, FT[2] + 0.22), 30],  // 整个人连同脚和落在地毯上的影子都在画面里，四周再留一点房间
     [0.1, RL(0.3, 1.5, -4.25), RL(FT[0] + 0.5, 0.76, FT[2] + 0.36), 34],
     [0.128, RL(0.65, 1.55, -5.3), RL(FT[0] + 0.8, 0.8, FT[2] + 0.46), 34],          // 穿过北面的玻璃（两根竖框之间）
     ...cityTrack(TN.cityHmax),
@@ -100,7 +100,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
   let keys = [];
   function rebuildKeys() {
     keys = keys0.map((k) => ({ t: k[0], v: [...k[1], ...k[2], k[3]] }));
-    for (const [u, cp, ct, fv] of TN.cams || []) {   // 负责人在 Direct 里定的镜头：[剧情时间, 位置, 看向, 视野角（可省）]
+    for (const [u, cp, ct, fv] of TN.cams || []) {   // Direct 里存下的镜头：[剧情时间, 位置, 看向, 视野角（可省）]
       const i = keys.findIndex((k) => Math.abs(k.t - u) < 0.006);
       if (i >= 0) keys[i] = { t: keys[i].t, v: [...cp, ...ct, fv ?? keys[i].v[6]], custom: true };
       else { keys.push({ t: u, v: [...cp, ...ct, fv ?? camAtRaw(u, keys)[6]], custom: true }); keys.sort((a, b) => a.t - b.t); }
@@ -123,7 +123,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
 
   // ---------- 可调参数（Direct mode 的滑块） ----------
   const C = (r, g, b) => new THREE.Color(r, g, b);
-  // 夜空：近黑，地平线上一层很薄的青绿色余光。负责人说过灰蒙蒙的不好看（太亮、太灰），蓝色的又偏离了 Matrix 的调子
+  // 夜空：近黑，地平线上一层很薄的青绿色余光。不要灰蒙蒙的（太亮、太灰），也不要蓝色
   const NIGHT = { glow: C(.011, .015, .012), hor: C(.005, .014, .0145), fog: C(.003, .0075, .0078), zen: C(.0006, .0018, .0022) };
   const DATA = { glow: C(.006, .02, .017), hor: C(.006, .016, .014), fog: C(.003, .008, .007), zen: C(.0008, .003, .0028) };
   function retune(patch = {}) {
@@ -147,7 +147,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     room.retune(TN);
     // 巨人和玻璃
     giant.u.uCutK.value = TN.cutLight; giant.u.uKeyK.value = TN.giantKey; giant.u.uGrooveK.value = TN.giantGroove; giant.u.uLitK.value = TN.giantLit; giant.u.uRimK.value = TN.giantRim; giant.u.uAOg.value = TN.giantAO;
-    giant.setGlass(TN); hitT = giant.impacts().map((c) => SEG.slice[0] + c * CUT * (SEG.slice[1] - SEG.slice[0]));
+    giant.setDrop(TN.dropFirst ? 1 : 0); giant.setGlass(TN); hitT = giant.impacts().map((c) => SEG.slice[0] + c * CUT * (SEG.slice[1] - SEG.slice[0]));
     if (setPace(TN.glassPace, TN.morphPace, TN.spreadPace, TN.exitPace)) onPace();
     shadowDirty = true; rebuildKeys(); resize(); apply(T);
   }
@@ -184,7 +184,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     giant.group.visible = mp > .35;
     shared.uReveal.value = mp >= 1 ? 1e9 : heightAt(mp);
     // 切开
-    // 先是八块玻璃一块块落下（cut），落完才拉开（after）；拉开时玻璃淡掉，切口亮起来
+    // 先是十道玻璃一道道落下（cut），落完才拉开（after）；拉开时每一片带着夹住它的两块玻璃，切口亮起来
     const cp = within(SEG.slice, t), cut = clamp01(cp / CUT), after = clamp01((cp - CUT) / (1 - CUT)), sep = easeInOut(after);
     giant.layout(sep * TN.sliceGap, sep * TN.sliceShear, cut, sstep(0, 0.45, after), lerp(1, Math.min(1, TN.sliceGlass), sstep(0.04, 0.4, after)));
     // 画面
@@ -291,7 +291,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     if (rest) {
       camera.updateMatrixWorld();
       giant.slabs.forEach((s, i) => { v3.set((s.a + s.b) / 2 + s.group.position.x, fig.boxAll.max.y + 0.05, giant.cz + s.group.position.z); giant.group.localToWorld(v3).project(camera); labelPos[i].x = (v3.x * 0.5 + 0.5) * VW; labelPos[i].y = (-v3.y * 0.5 + 0.5) * VH; });
-      onSlices({ show: true, pos: labelPos, hover, focus });
+      onSlices({ show: true, pos: labelPos, hover, focus, ids: giant.shown });
     } else if (labelsOn) onSlices({ show: false, pos: labelPos, hover: -1, focus: -1 });
     labelsOn = rest;
     // 自适应画质：持续掉帧就降低分辨率

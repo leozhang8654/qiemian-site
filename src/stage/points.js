@@ -67,7 +67,7 @@ export function buildPoints({ city, fig, K, ry, origin, pixelRatio, rnd }) {
         float fog = exp(-d*.00048);
         float landed = smoothstep(.77,1.,p);
         float energy = mix(.95, .3, lift)*(1. - .6*landed)*(.4 + hot*1.9 + .55*aR.w);
-        // 一种颜色：白绿。少数「热」的点偏白，其余是翠色（负责人不要按窗灯上色的彩色点）
+        // 一种颜色：白绿。少数「热」的点偏白，其余是翠色（不按窗灯上色）
         vec3 col = mix(JADE, vec3(.9,1.,.96), hot*.7 + .25*aR.w);
         vC = col*energy*born*uEnergy*fog*uAlpha;
         gl_Position = projectionMatrix*mv;

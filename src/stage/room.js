@@ -169,7 +169,7 @@ export function buildRoom({ figure, figPos, figRot, mirror = true }) {
   tAdd(new THREE.CylinderGeometry(.228,.225,.006,72),steel,0,.483,0);
 
   // ---------- 光 ----------
-  // 负责人 2026-12-12 定的亮度：试过把天花灯带压暗、只留灯下一圈光的版本，负责人说太暗，要回这一版。不要再往暗里调
+  // 房间的亮度：天花灯带压暗、只留灯下一圈光的版本太暗，保持这一版
   const KEY = 5.2, COVE = 1.5, SKY = 0.55, RIM = 20, NICHE = 2.2;
   // 主光：弧形灯的暖光，从头顶偏前打下来，投影
   const key = new THREE.SpotLight('#ffe4c8', KEY, 9, 0.68, 0.75, 1.6);
@@ -204,7 +204,7 @@ export function buildRoom({ figure, figPos, figRot, mirror = true }) {
       key.intensity = KEY * k * lv.key; cove.intensity = COVE * k * lv.cove; sky.intensity = SKY * lv.sky * (0.25 + 0.75 * k); rim.intensity = RIM * lv.rim * k; niche.intensity = NICHE * k * lv.niche;
       strip.color.setRGB(1, 0.62, 0.34).multiplyScalar(2.2 * k); bulb.material.color.setRGB(1, 0.74, 0.46).multiplyScalar(4.5 * k);
       if (refl) refl.visible = dist < 45 && k > 0.02;
-      // 远看时塔顶的一团暖光。负责人不要这个额外的灯光（备注 2），默认关掉；房间自己的灯从窗里看得见
+      // 远看时塔顶的一团暖光。默认关掉（不加额外的光源）；房间自己的灯从窗里看得见
       halo.material.opacity = haloK * k * Math.min(1, Math.max(0, (dist - 200) / 700)) * 0.5; halo.scale.setScalar(15 + Math.min(dist, 900) * 0.014); halo.visible = haloK > 0.001;
     },
     lights,

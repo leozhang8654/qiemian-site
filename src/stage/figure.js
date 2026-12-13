@@ -74,7 +74,7 @@ function withAO(mat) {
   return mat;
 }
 export function makeRoomFigure(fig) {
-  // 负责人要的是虚幻引擎默认人偶那种质感：白色亮面的硬壳，下面一层深色的机械关节
+  // 质感参照分段式标准人偶：白色亮面的硬壳，下面一层深色的机械关节
   // 壳是上了釉的陶瓷感复合材料：底层缎面，上面一层薄而亮的清漆，映得出灯罩、灯带和窗框；下面的内层是哑光的深色弹性体。
   // 颜色不取纯白：留出余量，头顶和肩上的高光才不会糊成一片
   const body = new THREE.MeshPhysicalMaterial({ color: '#d9d8d5', roughness: 0.3, metalness: 0, clearcoat: 0.8, clearcoatRoughness: 0.05 });
@@ -271,7 +271,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
     geo.setAttribute('position', fig.geo.attributes.position); geo.setAttribute('normal', fig.geo.attributes.normal); geo.setAttribute('aKind', fig.geo.attributes.aKind); geo.setAttribute('aAO', fig.geo.attributes.aAO);
     geo.setIndex(lists[i]); geo.boundingSphere = fig.geo.boundingSphere;
     const mat = new THREE.ShaderMaterial({ vertexShader: VIRT_VS, fragmentShader: VIRT_FS, side: THREE.DoubleSide, defines: { NB },
-      uniforms: { uClip: { value: new THREE.Vector2(cuts[i], cuts[i + 1]) }, uReveal: shared.uReveal, uTime: shared.uTime, uOp: shared.uOp, uKey: shared.uKey, uHover: { value: 0 }, uDim: { value: 1 }, ...paneU, ...giantU } });
+      uniforms: { uClip: { value: new THREE.Vector2(cuts[i], cuts[i + 1]) }, uReveal: shared.uReveal, uTime: shared.uTime, uOp: i === 0 ? { value: 1 } : shared.uOp, uKey: shared.uKey, uHover: { value: 0 }, uDim: { value: 1 }, ...paneU, ...giantU } });
     const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; g.add(mesh);
     const caps = [];
     // 镜头在人的左前方（+X 一侧），所以每片朝 +X 的那个切口是看得见的主面
@@ -290,10 +290,14 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
     slabs.push({ group: g, mesh, mat, caps, center, a: cuts[i], b: cuts[i + 1], hv: 0, baseZ: 0, box: new THREE.Box3(new THREE.Vector3(cuts[i], box.min.y, box.min.z), new THREE.Vector3(cuts[i + 1], box.max.y, box.max.z)) });
   }
 
-  // --- 玻璃：切开他的是八块和他一样巨大的玻璃，一块接一块从天上砸下来 ---
-  // 每块比人高出一半多（落定以后顶端也在画面外面），宽过人和椅子，厚两米半。夜里的玻璃靠三样东西读出来：
+  // --- 玻璃：每一片都夹在两块玻璃之间，像一张张装了片的标本 ---
+  // 九片 × 前后各一块 = 十八块玻璃板，每块跟着自己那一片走（挂在那一片的组里：拉开、错开、抽出来都带着）。
+  // 落下的时候它们是十道：最外面两道各一块（落在他身体两侧，不切到他），中间八道各是背靠背的两块，
+  // 一起砸下来把他切开；拉开时每道一分为二，各自贴着自己那一片的切口。
+  // 每块比人高三成、宽过人和椅子、厚两米半，落定以后整块都在画面里，看得出是一块块板。夜里的玻璃靠三样东西读出来：
   // 发绿的厚边和倒角、斜着看时的反光、透过它看到的东西被压暗一点。
-  const gH = (box.max.y - box.min.y) * 1.6, gW = (box.max.z - box.min.z) * 1.24, gT = 0.0052;
+  const ND = slices + 1;   // 落下的道数（切面的个数）
+  const gH = (box.max.y - box.min.y) * 1.3, gW = (box.max.z - box.min.z) * 1.24, gT = 0.0052;
   const glassGeo = new THREE.BoxGeometry(gT, gH, gW); glassGeo.translate(0, gH / 2, 0);   // 原点在底边中点
   const GLASS_VS = /* glsl */ `varying vec3 vW, vN, vL, vON;
     void main(){ vL = position; vON = normal; vec4 w = modelMatrix*vec4(position, 1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); gl_Position = projectionMatrix*viewMatrix*w; }`;
@@ -326,25 +330,29 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
       gl_FragColor = vec4(col*uA, a*uA);
     }`;
   const glassU = { uEdgeK: { value: 1 }, uHotK: { value: 1 }, uReflK: { value: 1 }, uTintK: { value: 1 } };   // 所有玻璃共用（Direct：玻璃）
-  const panes = [];
-  for (let k = 1; k < slices; k++) {
-    const m = new THREE.Mesh(glassGeo, new THREE.ShaderMaterial({ vertexShader: GLASS_VS, fragmentShader: GLASS_FS, transparent: true, depthWrite: false,
-      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,   // 预乘：自己的光加上去，身后的东西压暗 a
-      uniforms: { uA: { value: 0 }, uV: { value: 0 }, uFlash: { value: 0 }, uH: { value: gH }, uW: { value: gW }, uKey: shared.uKey, ...glassU } }));
-    m.position.set(cuts[k], 0, cz); m.visible = false; m.renderOrder = 7; m.frustumCulled = false; group.add(m); panes.push(m);
-  }
+  // sheets：{ m 网格, plane 属于第几道（0…slices）, side 在自己那一片的哪一侧（−1 背着镜头，+1 朝着镜头） }
+  const sheets = [];
+  slabs.forEach((s, i) => {
+    for (const [plane, side] of [[i, -1], [i + 1, 1]]) {
+      const m = new THREE.Mesh(glassGeo, new THREE.ShaderMaterial({ vertexShader: GLASS_VS, fragmentShader: GLASS_FS, transparent: true, depthWrite: false,
+        blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,   // 预乘：自己的光加上去，身后的东西压暗 a
+        uniforms: { uA: { value: 0 }, uV: { value: 0 }, uFlash: { value: 0 }, uH: { value: gH }, uW: { value: gW }, uKey: shared.uKey, ...glassU } }));
+      m.visible = false; m.renderOrder = 7; m.frustumCulled = false; s.group.add(m); sheets.push({ m, plane, side });
+    }
+  });
+  const panes = sheets.map((sh) => sh.m);
   // 落地的冲击：沿着玻璃底边，一圈光贴着地面扩出去，越扩越慢，里面扬起一点尘
-  const shockU = { uSX: { value: cuts.slice(1, slices) }, uAge: { value: new Array(NB).fill(99) }, uCz: { value: cz }, uHW: { value: gW / 2 }, uR: { value: 1 }, uK: { value: 1 } };
+  const shockU = { uSX: { value: cuts.slice() }, uAge: { value: new Array(ND).fill(99) }, uCz: { value: cz }, uHW: { value: gW / 2 }, uR: { value: 1 }, uK: { value: 1 } };
   const sx0 = box.min.x - 3, sx1 = box.max.x + 3, sz0 = cz - gW / 2 - 3, sz1 = cz + gW / 2 + 3;   // 留够冲击波放大到 3 倍的地方
   const shockGeo = new THREE.PlaneGeometry(sx1 - sx0, sz1 - sz0); shockGeo.rotateX(-Math.PI / 2); shockGeo.translate((sx0 + sx1) / 2, 0.0012, (sz0 + sz1) / 2);
-  const shock = new THREE.Mesh(shockGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, defines: { NB }, uniforms: shockU,
+  const shock = new THREE.Mesh(shockGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, defines: { ND }, uniforms: shockU,
     vertexShader: 'varying vec3 vL; void main(){ vL = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }',
     fragmentShader: /* glsl */ `
-      uniform float uSX[NB], uAge[NB], uCz, uHW, uR, uK; varying vec3 vL;
+      uniform float uSX[ND], uAge[ND], uCz, uHW, uR, uK; varying vec3 vL;
       ${GLSL_NOISE}
       void main(){
         float sum = 0.;
-        for (int k = 0; k < NB; k++) {
+        for (int k = 0; k < ND; k++) {
           float a = uAge[k]; if (a > 5.) continue;
           float dd = length(vec2(abs(vL.x - uSX[k]), max(abs(vL.z - uCz) - uHW, 0.)));
           float g = 1. - exp(-a*2.2), r = .8*g*uR, w = (.006 + .05*g)*uR;
@@ -356,7 +364,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
       }` }));
   shock.visible = false; shock.renderOrder = 6; shock.frustumCulled = false; group.add(shock);
 
-  // 下落的节奏（单位：layout 的 cut，0…1）：每块从静止开始按重力加速，落地，地面一沉再定住；
+  // 下落的节奏（单位：layout 的 cut，0…1）：每一道从静止开始按重力加速，落地，地面一沉再定住；
   // 下一块在前一块快落地时才松手，所以是一块接一块。从离镜头远的一侧到近的一侧
   // 这些都可以在 Direct 的「玻璃」里调（setGlass）：
   //   overlap 下落要多久（以两块之间的间隔为单位；1 = 前一块落地时下一块刚松手，大于 1 就有一段重叠）
@@ -365,12 +373,15 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
   //   order   0 从离镜头远的一侧到近的一侧，1 反过来，2 从中间往两边
   const SETTLE = 0.04, DROP = 1.75, DIP = 0.006;
   const G = { overlap: 1.12, grav: 2, drop: 1, dip: 1, order: 0, thick: 1, height: 1 };
-  let GAP = 0, FALL = 0, rank = [];
+  // dropN：最左边去掉几片。椅子比人宽，最左边那一片切到的只有椅子的边。
+  // 合在一起时它还在（不然椅子缺一角），拉开时淡掉；它那一侧的玻璃不落、不夹，编号从下一片开始数
+  let GAP = 0, FALL = 0, rank = [], dropN = 0;
   function schedule() {
-    GAP = (1 - SETTLE) / (NB - 1 + G.overlap); FALL = GAP * G.overlap;
-    const ids = Array.from({ length: NB }, (_, j) => j), mid = (NB - 1) / 2;
+    const nd = ND - dropN;
+    GAP = (1 - SETTLE) / (nd - 1 + G.overlap); FALL = GAP * G.overlap;
+    const ids = Array.from({ length: nd }, (_, j) => j + dropN), mid = dropN + (nd - 1) / 2;
     const seq = G.order === 1 ? ids.reverse() : G.order === 2 ? ids.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid) || a - b) : ids;
-    rank = []; seq.forEach((j, r) => { rank[j] = r; });
+    rank = new Array(ND).fill(1e3); seq.forEach((j, r) => { rank[j] = r; });   // 去掉的那几道永远不落
   }
   schedule();
   const paneAt = (cut, j) => {
@@ -385,7 +396,10 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
   return {
     group, slabs, cuts, sw, half, cy, cz, K,
     fx: [...panes, shock],                                  // 预热时要一起编译的东西
-    impacts: () => Array.from({ length: NB }, (_, j) => rank[j] * GAP + FALL),   // 每块玻璃落地的那一刻（cut 的单位）
+    impacts: () => Array.from({ length: ND }, (_, j) => (rank[j] >= 1e3 ? 99 : rank[j] * GAP + FALL)),
+    // 还在的切片（编号、悬停、点选只认这些）
+    get shown() { return slabs.map((s, i) => i).filter((i) => i >= dropN); },
+    setDrop(n) { dropN = Math.max(0, Math.min(1, n | 0)); slabs.forEach((s, i) => { s.gone = i < dropN; }); schedule(); },   // 每一道玻璃落地的那一刻（cut 的单位）
     u: giantU,
     // Direct 的「玻璃」和「巨人」两组滑块
     setGlass(t) {
@@ -396,28 +410,39 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
     },
     // gap：相邻两片之间拉开多少（以片厚为单位）；shear：每一片比前一片往后错多少（同样以片厚为单位）。
     // 镜头在 +X 一侧：靠近镜头的片往后退，后面每一片的切口就露出前缘那一条（头、手、膝），像一叠错开的剖面图。
-    // cut：玻璃落下的进度 0…1；glass：玻璃还有多实（拉开时淡掉）
+    // cut：玻璃落下的进度 0…1；glass：拉开以后玻璃还有多实（1 = 一直夹着）
     layout(gap, shear, cut, capShow, glass = 1) {
-      const n = slices, mid = (n - 1) / 2;
+      const n = slices, mid = (n - 1 + dropN) / 2;   // 去掉的片不算，剩下的居中
       slabs.forEach((s, i) => { s.group.position.x = (i - mid) * sw * gap; s.baseZ = -(i - mid) * sw * shear; });
       shared.uCap.value = capShow;
-      panes.forEach((m, j) => {
-        const p = paneAt(cut, j), a = p.on * glass, u = m.material.uniforms;
-        // 拉开时，玻璃待在两片之间的缝里跟着走，不会插进哪一片
-        m.position.set(cuts[j + 1] + (j + 0.5 - mid) * sw * gap, p.y, cz - (j + 0.5 - mid) * sw * shear);
-        m.userData.opacity = a; u.uA.value = a; u.uV.value = p.v; m.visible = a > 0.003;
-        paneU.uBY.value[j] = p.y; paneU.uBA.value[j] = gap < 0.02 ? a : 0;
-      });
+      // 去掉的片：合在一起时还在，拉开时跟着切口亮起来的节奏淡掉；它的切口不显示
+      slabs[0].mat.uniforms.uOp.value = shared.uOp.value * (slabs[0].gone ? 1 - capShow : 1);
+      slabs[0].mesh.visible = slabs[0].mat.uniforms.uOp.value > 0.01;   // 抖动的阈值有 1/16 是 0：淡到底时要整个藏起来，不然留一层点
+      slabs.forEach((s) => s.caps.forEach((c) => { c.visible = !s.gone; }));
+      // 每块板贴在自己那一片的切口外侧（板在组里，位置是相对这一片的）；落下的高度按它属于哪一道算
+      const off = gT * G.thick / 2 + 0.0003;
+      for (const { m, plane, side } of sheets) {
+        const owner = slabs[side < 0 ? plane : plane - 1];
+        const p = paneAt(cut, plane), a = owner.gone ? 0 : p.on * glass, u = m.material.uniforms;
+        m.position.set(cuts[plane] + side * off, p.y, cz);
+        u.uA.value = a; u.uV.value = p.v; m.visible = a > 0.003;
+      }
+      // 玻璃穿过身体的那一圈亮线：只有中间八道切到他
+      for (let j = 0; j < NB; j++) { const p = paneAt(cut, j + 1); paneU.uBY.value[j] = p.y; paneU.uBA.value[j] = gap < 0.02 ? p.on * glass : 0; }
     },
-    isolate(k) {
-      panes.forEach(m => { m.material.uniforms.uA.value = m.userData.opacity * (1-k); });
-    },
+    // 抽出一片来看时，它的两块玻璃跟着它；别的片（连同它们的玻璃）由 world.js 调暗或藏起来。这里不用再单独处理玻璃
+    isolate() {},
     // 落地以后过了多少秒（真实时间，由 world.js 记），给冲击波和底边的闪光
-    hits(ages) { ages.forEach((a, j) => { shockU.uAge.value[j] = a; panes[j].material.uniforms.uFlash.value = a < 3 ? Math.exp(-a * 7) : 0; }); shock.visible = ages.some((a) => a < 5); },
+    hits(ages) {
+      ages.forEach((a, j) => { shockU.uAge.value[j] = a; });
+      for (const { m, plane } of sheets) { const a = ages[plane]; m.material.uniforms.uFlash.value = a < 3 ? Math.exp(-a * 7) : 0; }
+      shock.visible = ages.some((a) => a < 5);
+    },
     // 指针指着哪一片（−1 = 没有）
     pick(raycaster) {
       group.updateMatrixWorld(true); let best = -1, bd = Infinity;
       slabs.forEach((s, i) => {
+        if (s.gone) return;
         inv.copy(s.group.matrixWorld).invert(); ray.copy(raycaster.ray).applyMatrix4(inv);
         if (!ray.intersectBox(s.box, hit)) return;
         // 包围盒只用于粗筛。表面沿用着色器的切割范围，截面沿用真实绕数掩膜。

@@ -1,6 +1,6 @@
 // Direct 的镜头：看这一刻的取景，用滑块或自由镜头改，存成这一刻的关键帧。每一步都可以 ⌘Z。
 //
-// 镜头是剧情时间上的关键帧（world.js 的 keys0，加上 tune.cams 里负责人存的），中间插值。
+// 镜头是剧情时间上的关键帧（world.js 的 keys0，加上 tune.cams 里存下的），中间插值。
 // 改动先是一份「草稿」：画面立刻跟着变，但时间轴上的镜头还没动；Enter 存进 tune.cams，Esc 放弃。
 // 草稿用「绕看向点」的说法：方位、俯仰、距离、视野角，加上看向点本身——从房间（几米）到城市（几公里）都好调。
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';

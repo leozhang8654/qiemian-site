@@ -98,16 +98,20 @@ function showUI({ t, chapter }) {
 
 // 切片的编号：真的按钮，键盘也能选
 let labelEls = [];
-function makeLabels(n) {
+// ids：还在的切片（场景里的序号）。编号按它们的先后从 01 数起；去掉的片没有编号
+let labelIds = '';
+function makeLabels(ids) {
+  const n = ids.length; labelIds = ids.join();
   $('sliceOf').textContent = String(n).padStart(2, '0');
-  labels.innerHTML = Array.from({ length: n }, (_, i) => `<button type="button" data-i="${i}" aria-label="切面 ${i + 1}，共 ${n} 片">${String(i + 1).padStart(2, '0')}</button>`).join('');
+  labels.innerHTML = ids.map((s, k) => `<button type="button" data-i="${s}" aria-label="切面 ${k + 1}，共 ${n} 片">${String(k + 1).padStart(2, '0')}</button>`).join('');
   labelEls = [...labels.children];
-  labels.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && P) P.focus(P.focused === +b.dataset.i ? -1 : +b.dataset.i); });
 }
-function onSlices({ show, pos, hover, focus }) {
+labels.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && P) P.focus(P.focused === +b.dataset.i ? -1 : +b.dataset.i); });
+function onSlices({ show, pos, hover, focus, ids }) {
   labels.classList.toggle('is-on', show); labels.classList.toggle('has-focus', focus >= 0);
   if (!show) return;
-  labelEls.forEach((el, i) => { el.style.transform = `translate(${pos[i].x.toFixed(1)}px,${pos[i].y.toFixed(1)}px)`; el.classList.toggle('is-hot', i === hover || i === focus); });
+  if (ids && ids.join() !== labelIds) makeLabels(ids);
+  labelEls.forEach((el) => { const i = +el.dataset.i; el.style.transform = `translate(${pos[i].x.toFixed(1)}px,${pos[i].y.toFixed(1)}px)`; el.classList.toggle('is-hot', i === hover || i === focus); });
 }
 function onSelect(i) {
   labelEls.forEach((b,k) => b.setAttribute('aria-pressed',String(i === k)));
@@ -123,7 +127,7 @@ for (const id of ['open-index', 'open-index-2']) $(id).addEventListener('click',
 $('close-index').addEventListener('click', () => index.close());
 index.addEventListener('click', (e) => { if (e.target === index) index.close(); });
 
-// 负责人在 Direct mode 里移动、改写的东西（正式网站也要）
+// 在 Direct mode 里移动、改写的东西（正式网站也要）
 tuneReady.then(() => applyLayout());
 
 // ---------- 载入 ----------
@@ -154,7 +158,7 @@ else {
     onLost: () => { veil.classList.add('is-on'); },
     onPace: () => { const t = cur; fitHeight(); if (P) land(t); },   // 玻璃那一段滚动的快慢变了：页面改长短，画面留在原地
   })).then((world) => {
-    P = world; makeLabels(P.slices);
+    P = world; makeLabels(P.giant.shown);
     if (params.has('t')) land(+params.get('t')); else { readScroll(); cur = target; P.setT(cur); P.snap(); }
     loader.classList.add('is-done'); setTimeout(() => loader.remove(), 1300);
     requestAnimationFrame(tick);

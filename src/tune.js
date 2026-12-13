@@ -1,4 +1,4 @@
-// 负责人在 Direct mode 里调的东西。默认值在这里；public/tune.json 只存改过的部分，
+// Direct mode 里调的东西。默认值在这里；public/tune.json 只存改过的部分，
 // 打开页面时合并在默认值之上。tune.json 随网站一起发布。
 //   values  滑块、开关、颜色（键见 TUNE_DEFAULTS，面板的分组见 direct/schema.js）
 //   cams    自定义镜头关键帧：[[剧情时间, [x,y,z], [目标x,y,z], 视野角], ...]，同一时刻会替换内置的关键帧
@@ -25,7 +25,7 @@ export const TUNE_DEFAULTS = {
   shockSize: 1, shockBright: 0.53, shake: 0.8,
   // 点云和切片
   pointSize: 1, pointEnergy: .08, pointLift: 1, pointBend: 1, exitPace: 1.93, morphEase: .75, morphPace: 1.65,
-  sliceGap: 3.93, sliceShear: 1.55, sliceGlass: .1, inactiveDim: 0, cutLight: 1, spreadPace: 2.2,
+  sliceGap: 3.93, sliceShear: 1.55, sliceGlass: 1, dropFirst: true, inactiveDim: 0, cutLight: 1, spreadPace: 2.2,
 };
 
 export const tune = { values: { ...TUNE_DEFAULTS }, cams: [], layout: {}, text: {} };

@@ -1,4 +1,4 @@
-// 负责人在 Direct mode 里手动做的改动，应用到页面上：用 Move 工具移动、缩放或隐藏的块（tune.layout），
+// 在 Direct mode 里手动做的改动，应用到页面上：用 Move 工具移动、缩放或隐藏的块（tune.layout），
 // 用 Text 工具改写或改样式的文字（tune.text）。偏移用视口单位存，换了屏幕尺寸也在原来的相对位置。
 // 正式网站也用这个文件。
 import { tune } from './tune.js';

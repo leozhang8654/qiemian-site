@@ -10,9 +10,8 @@
 #
 # What it makes
 #   A faceless, sexless, segmented demonstration mannequin: off-white shell panels over a dark
-#   under-layer, seated in the pose of Rodin's Thinker on a cantilevered tube chair. The head is
-#   one smooth egg-like surface (fig2_base.round_head; after subdivision the rigid head is put
-#   exactly on it with its own normals, head_snap), and the posed surface is smoothed once more
+#   under-layer, seated in the pose of Rodin's Thinker on a cantilevered tube chair. The face is
+#   refilled with a calm patch (an egg-shaped head is available behind fig2_base.ROUND_HEAD), and the posed surface is smoothed once more
 #   after subdivision, before the seams are cut (fig2_pose.calm_subdivided).
 #   The body starts from the MakeHuman base mesh, rig and weights (CC0, read as plain data from
 #   assets-src/third_party/makehuman; see assets-src/CREDITS.md). It is neutralised, posed with
@@ -73,7 +72,9 @@ def build():
     log(f'  head on its surface: {int((share > 0).sum())} points, moved up to {np.abs(Ph - P1)[share > 0].max(initial=0) * 1000:.2f} mm')
     P1 = P1 + share[:, None] * (Ph - P1)
     X1 = X1 + share[:, None] * (Xh - X1)
-    P1 = fig2_pose.calm_subdivided(P1, sd.faces, W1, R['names'], keep=share)
+    # the head is left out of the body-wide smoothing either way: rounded, it already lies on its surface;
+    # not rounded (the default), it keeps the face it had
+    P1 = fig2_pose.calm_subdivided(P1, sd.faces, W1, R['names'], keep=np.maximum(share, fig2_base.head_keep(R, W1)))
     V, N, faces, is_joint = fig2_layout.carve(X1, P1, sd.faces, W1, R['names'], body.rig, R['landmarks'], log=log,
                                               normals=(Nh @ D[hb].T, share))
     log('chair')

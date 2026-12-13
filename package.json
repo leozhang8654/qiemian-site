@@ -1,7 +1,7 @@
 {
   "name": "qiemian-site",
   "version": "0.3.0",
-  "description": "切面：Leo 的个人网站主页。一个人住在城市里，城市变成这个人，再被切开（滚动驱动的 Three.js 场景）",
+  "description": "切面：个人网站主页。一个人住在城市里，城市变成这个人，再被切开（滚动驱动的 Three.js 场景）",
   "type": "module",
   "private": true,
   "scripts": {

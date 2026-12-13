@@ -9,11 +9,12 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 // 系统设了「减弱动态效果」，或者网址带 ?motion=reduce：不做缓动和自动的动态，章节之间直接切换
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || params.get('motion') === 'reduce';
+document.documentElement.classList.toggle('reduce', reduce);
 const sc = $('scrolly'), stage = $('stage'), veil = $('veil'), barI = $('barI'), caption = $('caption'), labels = $('labels'), sliceNote = $('slice-note'), end = $('end');
 let P = null, target = 0, cur = 0, chapterNow = -1, focusNow = -1, lastTick = performance.now();
 
 // Direct mode 用的阶段按钮（比章节细）：[名字, 剧情时间]
-const STAGES = [['房间', 0], ['退出', 0.2], ['城市', 0.325], ['扫描', 0.48], ['点云', 0.625], ['重组', 0.75], ['人', 0.845], ['切开', 0.915], ['切面', 1]];
+const STAGES = [['房间', 0], ['退出', 0.2], ['城市', 0.325], ['扫描', 0.48], ['线框', 0.625], ['重组', 0.75], ['人', 0.845], ['切开', 0.915], ['切面', 1]];
 const stageAt = (t) => { let i = 0; STAGES.forEach(([, u], k) => { if (t >= u - 0.03) i = k; }); return i; };
 
 // ---------- 滚动位置 ↔ 时间 ----------
@@ -25,7 +26,10 @@ fitHeight();
 const span = () => Math.max(1, sc.offsetHeight - innerHeight);
 const yOf = (t) => sc.offsetTop + scrollOf(t) * END * span() + (t >= 1 ? 2 : 0);
 function readScroll() { target = storyOf(clamp01(-sc.getBoundingClientRect().top / span() / END)); }
-addEventListener('scroll', readScroll, { passive: true }); addEventListener('resize', readScroll);
+addEventListener('scroll', readScroll, { passive: true });
+addEventListener('resize', () => {
+  if (P) scrollTo({ top:yOf(target), behavior:'instant' });
+});
 
 function tick(now) {
   requestAnimationFrame(tick);
@@ -35,17 +39,31 @@ function tick(now) {
   if (Math.abs(d) > 2e-5) { cur = Math.abs(d) < 1e-4 || reduce ? target : cur + d * (1 - Math.exp(-dt * 6.5)); P.setT(cur); }
 }
 // 落到某一刻：不经过中间的画面
-function land(t) {
+function land(t, covered = false) {
+  clearTimeout(veilTimer);
+  if (!covered) veil.classList.remove('is-on');
+  t = Number.isFinite(t) ? clamp01(t) : 0;
   scrollTo({ top: yOf(t), behavior: 'instant' }); readScroll();
   cur = target; if (P) { P.focus(-1); P.setT(cur); P.snap(); }
 }
 // 去某一刻。近的就滚过去；远的先暗场、落下、再亮起来，免得整段影片在一秒里闪过去
 let veilTimer = 0;
 function goT(t) {
-  if (!reduce && Math.abs(t - cur) < 0.1) return scrollTo({ top: yOf(t), behavior: 'smooth' });
-  veil.classList.add('is-on'); clearTimeout(veilTimer);
-  veilTimer = setTimeout(() => { land(t); requestAnimationFrame(() => requestAnimationFrame(() => veil.classList.remove('is-on'))); }, reduce ? 0 : 330);
+  clearTimeout(veilTimer);
+  if (reduce) return land(t);
+  if (Math.abs(t - cur) < 0.1) {
+    veil.classList.remove('is-on');
+    return scrollTo({ top: yOf(t), behavior: 'smooth' });
+  }
+  veil.classList.add('is-on');
+  veilTimer = setTimeout(() => {
+    land(t,true);
+    requestAnimationFrame(() => requestAnimationFrame(() => veil.classList.remove('is-on')));
+  },330);
 }
+for (const type of ['wheel','touchstart']) addEventListener(type, () => {
+  if (P && veil.classList.contains('is-on')) { clearTimeout(veilTimer); veil.classList.remove('is-on'); }
+}, { passive:true });
 
 // ---------- 界面 ----------
 const chaptersEl = $('chapters');
@@ -92,6 +110,7 @@ function onSlices({ show, pos, hover, focus }) {
   labelEls.forEach((el, i) => { el.style.transform = `translate(${pos[i].x.toFixed(1)}px,${pos[i].y.toFixed(1)}px)`; el.classList.toggle('is-hot', i === hover || i === focus); });
 }
 function onSelect(i) {
+  labelEls.forEach((b,k) => b.setAttribute('aria-pressed',String(i === k)));
   focusNow = i; sliceNote.classList.toggle('is-on', i >= 0); end.classList.toggle('is-on', i < 0 && cur > 0.985);
   if (i >= 0) $('sliceNo').textContent = String(i + 1).padStart(2, '0');
 }
@@ -116,7 +135,7 @@ function pickQuality() {
   const want = params.get('q'), low = want ? want === 'low' : (coarse && small) || weak;
   const q = low ? { name: 'low', low: true, dprMax: 1.25, dprMin: 0.75, samples: 2, points: 110000 }
     : { name: 'high', low: false, dprMax: 1.5, dprMin: 0.8, samples: 4, points: 420000 };
-  if (+params.get('dpr')) q.dprMax = q.dprMin = +params.get('dpr'); // 测性能、拍图用：?dpr=2 固定按这个分辨率渲染，不自动降
+  if (+params.get('dpr') > 0) q.dprMax = q.dprMin = Math.min(3,+params.get('dpr')); // 测性能、拍图
   return q;
 }
 // 浏览器画不了 3D：五张静帧
@@ -170,15 +189,15 @@ function openDirect() {
 function jumpTo(y) {
   scrollTo({ top: y, behavior: 'auto' });
   readScroll();
-  // TODO(human)
+  cur = target; P?.setT(cur); P?.snap();
 }
 function directButton() {
   if (!import.meta.env.DEV) return;
   const b = document.createElement('button');
   b.className = 'direct-open'; b.textContent = 'DIRECT'; b.title = '打开或收起 Direct 面板（H）';
   // 样式写在这里而不是 style.css，免得进正式网站
-  b.style.cssText = 'position:fixed;left:12px;bottom:14px;z-index:10011;min-height:0;padding:7px 14px;border-radius:999px;border:0;'
-    + 'font:600 12px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.16em;color:#fff;background:#ff3b6b;box-shadow:0 6px 20px rgb(0 0 0 / .4);cursor:pointer';
+  b.style.cssText = 'position:fixed;right:14px;bottom:10px;z-index:10011;min-height:0;padding:7px 10px;border:1px solid #8fe6c644;'
+    + 'font:500 10px/1 ui-monospace,monospace;letter-spacing:.16em;color:#b7d5c8;background:#020b09be;cursor:pointer';
   b.addEventListener('click', openDirect);
   document.body.append(b);
   if (params.has('direct')) openDirect();

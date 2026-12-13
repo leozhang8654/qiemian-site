@@ -10,8 +10,12 @@
 //   · 城市边缘以外是一片伸到地平线的灯海（citymat.js）。
 // 精度三层：近处（立面真实凹凸、雨棚、设备）、中景（体块退台 + 平面立面）、远景（体块与轮廓）
 import * as THREE from 'three';
+import { assignDetail } from './city-lod.js';
+import { FLIGHT } from './contours.js';
 import { GB, MAT, TYPES, shp, rng, style, tier, edges } from './citygeo.js';
+import { landmarks, buildHome } from './architecture.js';
 import { makeCityMaterials } from './citymat.js';
+import { planStreets, buildStreets } from './streets.js';
 
 // 房间：在「家」塔顶上，地板的高度和室内净尺寸（米）。room.js 用同一份
 export const HOME = { x: 0, z: 0, floorY: 400, w: 12.8, d: 9.8, h: 3.5 };
@@ -30,14 +34,14 @@ TYPES.taper = (g, ctx, w, d, h) => {
 TYPES.tube = (g, ctx, w, d, h) => {
   const st = style('grid', { clad: MAT.DARK }), hw = w / 2, hd = d / 2, hs = [1, 0.88, 0.78, 0.68];
   [[-1, -1], [1, 1], [1, -1], [-1, 1]].forEach(([a, b], i) => tier(g, ctx, shp.rect(hw - 0.6, hd - 0.6, a * hw / 2, b * hd / 2), 0, h * hs[i], st, { base: i === 0 ? { h: 8 } : null, parapet: 1 }));
-  g.box(-hw / 2, h, -hd / 2, hw * 0.5, 4.5, hd * 0.5, MAT.DARK, 2);
-  return h + 4.5;
+  return h;
 };
 // 斜顶：玻璃塔身，顶部一刀斜切
 TYPES.wedge = (g, ctx, w, d, h) => {
   const y0 = h * 0.86, x0 = -w / 2, x1 = w / 2, z0 = -d / 2, z1 = d / 2;
   tier(g, ctx, shp.rect(w, d), 0, y0, style('curtain'), { base: { h: 7 }, noRoof: true, parapet: 0 });
   g.quad([x0, y0, z0], [x1, y0, z0], [x1, h, z1], [x0, h, z1], [0, 1, -0.6], MAT.METAL, 0, 0.9);
+  g.bay = w / Math.round(w / 1.5); g.fh = (h - y0) / Math.max(1, Math.round((h - y0) / 4)); g.levelY = y0;
   g.quad([x0, y0, z1], [x1, y0, z1], [x1, h, z1], [x0, h, z1], [0, 0, 1], MAT.GLASS, 0, 1, [0, w, w, 0], 2);
   g.tri([x0, y0, z0], [x0, y0, z1], [x0, h, z1], [-1, 0, 0], MAT.METAL, 0, 0.9);
   g.tri([x1, y0, z0], [x1, y0, z1], [x1, h, z1], [1, 0, 0], MAT.METAL, 0, 0.9);
@@ -49,8 +53,7 @@ TYPES.blade = (g, ctx, w, d, h) => {
   tier(g, ctx, shp.rect(w, dd), 0, v0, st, { base: { h: 7 }, parapet: 0 });
   for (const s of [-1, 0, 1]) tier(g, ctx, shp.rect(w * 0.12, dd * 0.8, s * w * 0.42, 0), v0, v1, style('solid', { clad: MAT.DARK }), { noRoof: true });
   tier(g, ctx, shp.rect(w, dd), v1, h, st, { parapet: 1, under: true });
-  tier(g, ctx, shp.rect(w * 0.5, dd * 0.6), h, h + 4, style('louver'), { parapet: 0 });
-  return h + 4;
+  return h;
 };
 // 退台：三只错开的方盒
 TYPES.stepped = (g, ctx, w, d, h) => {
@@ -60,23 +63,16 @@ TYPES.stepped = (g, ctx, w, d, h) => {
   tier(g, ctx, shp.rect(w * 0.52, d * 0.58, -w * 0.2, d * 0.16), h * 0.8, h, st, { parapet: 1 });
   return h;
 };
-// 「家」塔：城市正中、最高。石材基座，带竖鳍的深色塔身分五段收进去，最上面那一层就是房间（房间本身由 room.js 画）
-TYPES.home = (g, ctx) => {
-  const fins = style('deco', { clad: MAT.STONE }), top = HOME.floorY - 0.04, sc = [[60, 56, 0.3], [52, 48, 0.5], [43, 39, 0.68], [34, 30, 0.82], [25, 22, 0.92]];
-  tier(g, ctx, shp.cham(78, 72, 8), 0, 26, style('grid', { clad: MAT.STONE }), { base: { h: 9 } });
-  let y = 26;
-  for (const [w, d, k] of sc) { const y1 = top * k; tier(g, ctx, shp.cham(w, d, Math.min(w, d) * 0.16), y, y1, fins, { parapet: 1.4 }); y = y1; }
-  tier(g, ctx, shp.rect(18.5, 15.5), y, top - 9, style('curtain'), { parapet: 1.1 });
-  tier(g, ctx, shp.rect(HOME.w + 0.9, HOME.d + 0.9), top - 9, top, style('solid', { clad: MAT.DARK }), { parapet: 0 });
-  return top;
-};
-const PODIUM = new Set(['office', 'slab', 'cylinder', 'prism', 'hsbc', 'twin', 'deco', 'wedge', 'taper']);
+// 单独编排的楼型也使用同一套几何体、灯光和扫描规则。
+Object.assign(TYPES, landmarks);
+TYPES.home = (g, ctx) => buildHome(g, ctx, HOME);
+const PODIUM = new Set(['office', 'slab', 'hsbc', 'wedge', 'taper']);
 
 // gen：规划参数（Direct 的「城市的规划」）。hmax 除了「家」塔以外最高的楼（米）；dome 市中心隆起的高度（倍数）；park 一片街区是公园的机会
 export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudget = 400000, onProgress = () => {}, gen = {} }) {
   const R = rng(20261212), rnd = (a, b) => a + R() * (b - a);
   const group = new THREE.Group();
-  const RMAX = low ? 2400 : 3400, NEAR = low ? 240 : 380, MID = low ? 800 : 1200, LMR = RMAX + 300;
+  const RMAX = low ? 2400 : 3400, MID = low ? 800 : 1200, LMR = RMAX + 300;
   const U = {
     uTime: { value: 0 }, uScan: { value: -1e5 }, uBand: { value: 300 }, uRmax: { value: RMAX }, uOrigin: { value: new THREE.Vector2(HOME.x, HOME.z) },
     uVis: { value: 1 }, uLights: { value: 1 }, uLine: { value: 1 }, uCurtain: { value: 0 }, uPool: { value: 0 }, uDome: { value: 1 },
@@ -111,7 +107,10 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
   const HMAX = Math.min(gen.hmax ?? 236, HOME.floorY - 60); // 「家」塔以外，任何一栋楼都不超过这个高度（也总比房间低 60 米）
 
   // ---------- 街区：每一片（两圈环路、两条大道之间）是一张自己朝向的小网格 ----------
-  const lots = [], blocks = [], parks = [];
+  const lots = [], blocks = [], parks = [], infill = [];
+  const architecture = gen.architecture ?? 1, roof = gen.roof ?? 1;
+  // 窄地块和特殊楼型用自己的随机序列，改屋面细节不应让整条路上的楼换位置。
+  const plotR = rng(703231);
   // 地块切分：一个街区按真实城市的方式切成大小不一的地块（街区自己的坐标系，原点在街区中心）
   function cutBlock(bw, bd, ang, ox, oz, dist) {
     const cs = Math.cos(ang), sn = Math.sin(ang), h0 = Hf(ox, oz), far = dist > MID + 500, out = [];
@@ -139,16 +138,32 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
         const r = Math.hypot(x, z), th = Math.atan2(z, x);
         if (r < ringR(b, th) + 13 + pad || r > ringR(b + 1, th) - 13 - pad) return false;
         const d = wrap(th - radA(ra, r)), sp = spanAt(r);
-        return d > (ra.w / 2 + pad) / r && d < sp - (rb.w / 2 + pad) / r;
+        return sp < Math.PI && d > (ra.w / 2 + pad) / r && d < sp - (rb.w / 2 + pad) / r;
       };
       if (isPark) { parks.push({ inside, cx, cz, r: rm }); return; }
-      const ext = Math.max(RING0[b + 1] - RING0[b], spanAt(RING0[b + 1]) * RING0[b + 1]) * 0.75 + 200, ni = Math.ceil(ext / (bw + st)), nj = Math.ceil(ext / (bd + st));
+      const ext = Math.max(RING0[b + 1] - RING0[b], Math.min(1.6, spanAt(RING0[b + 1])) * RING0[b + 1]) * 0.75 + 200, ni = Math.ceil(ext / (bw + st)), nj = Math.ceil(ext / (bd + st));
       const ox = rnd(0, bw), oz = rnd(0, bd);
       for (let p = -ni; p <= ni; p++) for (let q = -nj; q <= nj; q++) {
         const lx = p * (bw + st) + ox, lz = q * (bd + st) + oz, x = cx + lx * cs - lz * sn, z = cz + lx * sn + lz * cs, r = Math.hypot(x, z);
         if (r > RMAX) continue;
         const ok = [[-1, -1], [1, -1], [1, 1], [-1, 1]].every(([a, c]) => inside(x + (a * bw / 2) * cs - (c * bd / 2) * sn, z + (a * bw / 2) * sn + (c * bd / 2) * cs, 0));
-        if (!ok || R() < 0.035) continue; // 偶尔空一块：小广场、停车场
+        if (!ok) {
+          // 沿弧形路口保留可建的小地块，退足路宽及绿化带。老街在写字楼前形成低矮的连续街墙。
+          if (r > (low ? 1450 : 2070) || r < RING0[b] * 0.88 - bw || r > RING0[b + 1] * 1.12 + bw) continue;
+          const w = bw / 2 - 3, d = bd / 2 - 3;
+          for (const a of [-1,1]) for (const c of [-1,1]) {
+            const px = x + (a * bw * cs - c * bd * sn) / 4;
+            const pz = z + (a * bw * sn + c * bd * cs) / 4;
+            if (!inside(px, pz, Math.min(w, d) * 0.5 + 2)) continue;
+            const fits = [[-1,-1],[1,-1],[1,1],[-1,1]].every(([sx, sz]) =>
+              inside(px + (sx * w * cs - sz * d * sn) / 2, pz + (sx * w * sn + sz * d * cs) / 2, 2));
+            if (!fits || plotR() > 0.88) continue;
+            const small = { x: px, z: pz, w, d, ang, r: Math.hypot(px,pz), st: 3.8 };
+            blocks.push(small); infill.push(small);
+          }
+          continue;
+        }
+        if (R() < 0.035) continue; // 偶尔空一块：小广场、停车场
         blocks.push({ x, z, w: bw, d: bd, ang, r, st: st / 2 + 1 });
         cutBlock(bw, bd, ang, x, z, r);
       }
@@ -175,57 +190,81 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
     const r = Math.hypot(l.x, l.z), inset = rnd(0.4, 2.2), w = l.w - inset * 2, d = l.d - inset * 2; if (w < 7 || d < 7) continue;
     let h = Hf(l.x, l.z) * (R() < 0.16 ? rnd(0.22, 0.5) : rnd(0.5, 1.28)); // 六分之一是矮的：老楼、裙房、空出来的天
     h = Math.max(8, Math.min(h, Math.min(w, d) * 7.5, HMAX));
-    const type = chooseType(r, w, d, h);
-    let ang = l.ang; if (w < d && (type === 'slab' || type === 'hsbc' || type === 'twin' || type === 'blade')) ang += Math.PI / 2;
+    let type = chooseType(r, w, d, h);
+    if (r < 1530 && h > 73 && Math.min(w, d) > 26) {
+      const choice = plotR();
+      if (choice < 0.48 * architecture) {
+        const angle = Math.atan2(l.z, l.x);
+        // 临街住宅成簇，转角处是带弧形退台的公共楼，办公区以贯通的挑空层为标志。
+        const residential = Math.sin(angle * 3 + r / 137) > 0.18;
+        type = residential ? 'loggia' : h > 118 && choice < 0.285 ? 'exchange' : 'forum';
+      }
+    }
+    let ang = l.ang; if (w < d && (type === 'slab' || type === 'hsbc' || type === 'twin' || type === 'blade' || type in landmarks)) ang += Math.PI / 2;
     const sw = ang !== l.ang;
     jobs.push({ type, x: l.x, z: l.z, w: sw ? d : w, d: sw ? w : d, h, ang, r });
   }
+  for (const l of infill) {
+    const h = Math.min(HMAX, 10 + plotR() * 26 + 9 * Math.sin(l.x / 95) ** 2);
+    const type = plotR() < 0.47 ? 'loft' : 'midrise';
+    jobs.push({ ...l, w: l.w - 2.4, d: l.d - 2.4, h, type, minor: true });
+  }
+  assignDetail(jobs, low, gen);
   jobs.sort((a, b) => a.r - b.r);
+  jobs.forEach((j, i) => { j.id = i + 1; });
 
+  const routes = new Map();
+  let edgeCount = 0;
   const lineSeg = (g, L) => (A, ya, B, yb) => { const c = g.c, s = g.s; L.p.push(g.ox + A[0] * c - A[1] * s, ya, g.oz + A[0] * s + A[1] * c, g.ox + B[0] * c - B[1] * s, yb, g.oz + B[0] * s + B[1] * c); L.b.push(g.bias, g.seed, g.bias, g.seed); };
   // 点云的候选点：按立面面积均匀采样，最后抽到预算以内
   const DENS = [0.011, 0.0085, 0.006].map((d) => d * (low ? 0.45 : 1));
   function buildOne(j) {
-    const lod = j.hero ? 0 : j.r < NEAR ? 0 : j.r < MID ? 1 : 2;
+    const lod = j.lod;
     const [g, L] = getChunk(j.x, j.z, lod);
-    const seed = R(), bias = R();
+    // 24 位整数散列转 Float32，点云中的每个源点都能找到唯一的一栋楼。
+    const seed = (Math.imul(j.id, 0x9e3779b1) >>> 8) / 16777216;
+    const R = rng(j.id * 32647), bias = R();
     g.frame(j.x, j.z, j.ang).bld(4, 3.6, bias, seed);
-    const ctx = { lod, R, lines: { seg: lineSeg(g, L) }, parts: { dens: DENS[lod], add: (x, y, z) => { parts.p.push(g.ox + x * g.c - z * g.s, y, g.oz + x * g.s + z * g.c); parts.r.push(seed); } } };
-    const sub = { ...ctx, parts: null, lines: lod < 2 ? ctx.lines : null };
+    const edge0 = L.p.length/6, start = g.vc;
+    const ctx = { lod, R, roof, roofR: rng(j.id * 12931), lines: { seg: lineSeg(g, L) }, parts: { dens: DENS[lod], add: (x, y, z) => { parts.p.push(g.ox + x * g.c - z * g.s, y, g.oz + x * g.s + z * g.c); parts.r.push(seed); } } };
     // 高层：先一圈裙楼，塔身退进去
     let tw = j.w, td = j.d;
     if (!j.hero && j.h > 78 && Math.min(j.w, j.d) > 30 && PODIUM.has(j.type)) {
-      tier(g, ctx, shp.rect(j.w, j.d), 0, 15 + R() * 12, style(R() < 0.5 ? 'grid' : 'ribbon', { clad: R() < 0.5 ? MAT.STONE : MAT.CONC }), { base: { h: 7 } }); tw *= 0.76; td *= 0.76;
+      const ph = 15 + R() * 12;
+      tier(g, ctx, shp.rect(j.w, j.d), 0, ph, style(R() < 0.5 ? 'grid' : 'ribbon', { clad: R() < 0.5 ? MAT.STONE : MAT.CONC }), { base: { h: 7 } });
+      ctx.plinth = ph;
+      tw *= 0.76; td *= 0.76;
     }
     const top = TYPES[j.type](g, ctx, tw, td, j.h) || j.h;
-    // 屋顶：机房、设备、偶尔一根天线。不发光
-    if (!j.hero && j.h > 26) {
-      const n = lod === 2 ? 1 + ((R() * 2) | 0) : j.h > 60 ? 1 : 0;
-      for (let i = 0; i < n; i++) { if (R() < 0.35) continue; const sx = tw * rnd(0.16, 0.4), sz = td * rnd(0.16, 0.4); g.box(rnd(-0.25, 0.25) * tw, top - 0.3, rnd(-0.25, 0.25) * td, sx, rnd(2.2, 5), sz, R() < 0.5 ? MAT.PANEL : MAT.CONC, 3, 0.9); }
-      if (j.h > 70 && R() < 0.34) tier(g, sub, shp.rect(tw * 0.5, td * 0.5), top - 1, top + 4 + j.h * 0.04, style('louver'), { parapet: 0 });
-      if (j.h > 90 && R() < 0.16) g.box(rnd(-0.2, 0.2) * tw, top, rnd(-0.2, 0.2) * td, 0.7, 10 + R() * 16, 0.7, MAT.METAL, 3);
-    }
-    if (j.type !== 'home' && top > 165 && R() < 0.5) beacons.push(j.x, top + 1.5, j.z); // 只有最高的一些楼顶上有障碍灯
+    const count = L.p.length/6 - edge0;
+    // 径向剥离，镜头两侧的街区最后启程。脚和椅架成形时前景仍然读得出楼房。
+    const depth = .85*j.x-.527*j.z, side = .527*j.x+.85*j.z;
+    const wing = Math.exp(-(((depth-350)/422)**2 + ((Math.abs(side)-515)/237)**2));
+    routes.set(seed, { angle: Math.atan2(j.z-HOME.z,j.x-HOME.x), priority: j.r+3100*wing, count, g, start, end: g.vc });
+    edgeCount += count;
+    // 设备只由各楼型按自身屋面的实际轮廓生成，避免机械间叠在另一层机械间或挑空处上方。
+    if (j.type !== 'home' && top > 165 && R() < 0.18) beacons.push(j.x, top + 1.5, j.z); // 只有最高的一些楼顶上有障碍灯
   }
 
   // ---------- 地面：沥青路面、抬高的人行道街区、塔下的圆形广场 ----------
   function buildGround() {
     const g = new GB(65536); g.frame(0, 0, 0).bld(4, 4, 0.5, 0.5);
-    const E = 9500; g.quad([-E, -0.03, -E], [E, -0.03, -E], [E, -0.03, E], [-E, -0.03, E], [0, 1, 0], MAT.ROAD, 0, 1);
+    // 车行面压低，避免远景与单独铺装的主路争抢深度。
+    const E = 9500; g.poly(shp.rect(2*E, 2*E), -.24, true, MAT.ROAD, 0);
     for (const b of blocks) {
       g.frame(b.x, b.z, b.ang).bld(4, 4, 0.5, R());
-      const pts = shp.rect(b.w, b.d); g.poly(pts, 0.15, true, MAT.WALK, 0, 1);
-      if (b.r < MID) for (const e of edges(pts)) g.wall(e.A, e.B, -0.03, 0.15, e.n, 0, MAT.CURB, 2, 0.6, 1);
+      const sw = Math.min(2.45, b.st*.35), w = b.w + 2*sw, d = b.d + 2*sw;
+      const pts = b.r < MID ? shp.cham(w, d, sw) : shp.rect(w,d);
+      g.poly(pts, 0.15, true, MAT.WALK, 0, 1);
+      if (b.r < MID) for (const e of edges(pts)) g.wall(e.A, e.B, -.24, 0.15, e.n, 0, MAT.CURB, 2, 0.6, 1);
     }
     g.frame(0, 0, 0).bld(4, 4, 0.25, 0.3);
-    g.poly(shp.ngon(PLAZA_R - 14, 32), -0.012, true, MAT.PAVE, 0, 1);
+    g.poly(shp.ngon(PLAZA_R - 12, 64), .12, true, MAT.PAVE, 0, 1);
     return g;
   }
 
   // ---------- 大道和环路的中线（画光照图、摆路灯、放车流用） ----------
-  const arterials = [];
-  for (let k = 1; k < NB; k++) { const pts = []; for (let i = 0; i <= 72; i++) { const th = (i / 72) * TAU, r = ringR(k, th); pts.push([Math.cos(th) * r, Math.sin(th) * r]); } arterials.push({ pts, w: 26 }); }
-  for (const rd of radials) { const pts = []; for (let r = RING0[rd.from] + (rd.from ? 0 : 4); r <= RMAX; r += 90) { const a = radA(rd, r); pts.push([Math.cos(a) * r, Math.sin(a) * r]); } arterials.push({ pts, w: rd.w }); }
+  const arterials = planStreets({ rings: RING0, ringR, radials, radA, RMAX });
 
   // ---------- 街道的光：一张俯视的光照图。R 路灯和车道的光，G 街区的轮廓线（扫描后的平面图） ----------
   // 画在画布上，再读回像素上传：Safari 把半透明的画布直接拷给显卡时会出错
@@ -236,59 +275,80 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
     x.fillStyle = '#000'; x.fillRect(0, 0, S, S);
     const each = (fn) => { for (const b of blocks) { x.save(); x.translate(px(b.x), px(b.z)); x.rotate(b.ang); fn(b); x.restore(); } };
     // 普通街道：每个街区连同它四周半条街
-    x.globalCompositeOperation = 'lighten'; x.fillStyle = 'rgb(46,0,0)';
+    x.globalCompositeOperation = 'lighten'; x.fillStyle = 'rgb(23,0,0)';
     each((b) => x.fillRect((-b.w / 2 - b.st) * k, (-b.d / 2 - b.st) * k, (b.w + b.st * 2) * k, (b.d + b.st * 2) * k));
     // 大道和环路更亮
-    x.strokeStyle = 'rgb(84,0,0)'; x.lineCap = 'round'; x.lineJoin = 'round';
+    x.strokeStyle = 'rgb(34,0,0)'; x.lineCap = 'round'; x.lineJoin = 'round';
     for (const a of arterials) { x.lineWidth = Math.max(1.5, a.w * k); x.beginPath(); a.pts.forEach(([u, v], i) => (i ? x.lineTo(px(u), px(v)) : x.moveTo(px(u), px(v)))); x.stroke(); }
-    x.fillStyle = 'rgb(70,0,0)'; x.beginPath(); x.arc(px(0), px(0), PLAZA_R * k, 0, TAU); x.fill();
+    x.fillStyle = 'rgb(22,0,0)'; x.beginPath(); x.arc(px(0), px(0), PLAZA_R * k, 0, TAU); x.fill();
     // 街区里面暗下来，只留一点内院的光
     x.globalCompositeOperation = 'source-over'; x.fillStyle = 'rgb(8,0,0)';
     each((b) => x.fillRect((-b.w / 2) * k, (-b.d / 2) * k, b.w * k, b.d * k));
     // 路灯：沿街区四周、沿大道两侧各一串光斑
     x.globalCompositeOperation = 'lighter';
     const sp = document.createElement('canvas'); sp.width = sp.height = 16; { const g = sp.getContext('2d'), gr = g.createRadialGradient(8, 8, 0, 8, 8, 8); gr.addColorStop(0, 'rgba(255,0,0,.4)'); gr.addColorStop(1, 'rgba(255,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 16, 16); }
-    const rr = Math.max(2, 14 * k), spot = (wx, wz, keep) => { x.drawImage(sp, px(wx) - rr, px(wz) - rr, rr * 2, rr * 2); if (keep) lampPts.push(wx, 9.2, wz); };
+    const variation = rng(9062);
+    const spot = (wx, wz, keep, major = false) => {
+      const rr = Math.max(1.55, (major ? 15 : 10)*k);
+      x.globalAlpha = (major ? .58 : .34) + .38*variation();
+      x.drawImage(sp, px(wx) - rr, px(wz) - rr, rr * 2, rr * 2);
+      if (keep) lampPts.push(wx, 9.2, wz);
+    };
     const LAMP_R = low ? 1000 : 2100;
     for (const b of blocks) {
       if (b.r > LAMP_R + 500) continue;
-      const cs = Math.cos(b.ang), sn = Math.sin(b.ang), step = 31, o = 2.2, keep = b.r < LAMP_R;
+      const cs = Math.cos(b.ang), sn = Math.sin(b.ang), step = 33, o = 2.2, keep = b.r < LAMP_R;
       const put = (lx, lz) => spot(b.x + lx * cs - lz * sn, b.z + lx * sn + lz * cs, keep);
-      for (let u = -b.w / 2 + 6; u < b.w / 2; u += step) { put(u, -b.d / 2 - o); put(u + step / 2, b.d / 2 + o); }
-      for (let u = -b.d / 2 + 6; u < b.d / 2; u += step) { put(-b.w / 2 - o, u); put(b.w / 2 + o, u + step / 2); }
+      for (let u = -b.w / 2 + 6; u < b.w / 2; u += step) { put(u, -b.d / 2 - o); put(-u, b.d / 2 + o); }
+      for (let u = -b.d / 2 + 6; u < b.d / 2; u += step) { put(-b.w / 2 - o, u); put(b.w / 2 + o, -u); }
     }
-    for (const a of arterials) for (let i = 0; i < a.pts.length - 1; i++) {
-      const [x0, z0] = a.pts[i], [x1, z1] = a.pts[i + 1], len = Math.hypot(x1 - x0, z1 - z0), nx = -(z1 - z0) / len, nz = (x1 - x0) / len;
-      for (let s = 0; s < len; s += 27) { const u = x0 + (x1 - x0) * s / len, v = z0 + (z1 - z0) * s / len, far = Math.hypot(u, v) > LAMP_R; for (const sd of [-1, 1]) spot(u + nx * sd * (a.w / 2 - 2), v + nz * sd * (a.w / 2 - 2), !far); }
-    }
+    for (const a of arterials) for (const { lamp: [u,,v] } of a.lights) spot(u, v, Math.hypot(u, v) <= LAMP_R, true);
     // 公园：几条小路的灯
     for (const p of parks) for (let i = 0; i < 46; i++) { const u = p.cx + rnd(-320, 320), v = p.cz + rnd(-320, 320); if (p.inside(u, v, 20)) spot(u, v, p.r < LAMP_R && i % 3 === 0); }
     // 街区轮廓（G 通道）
-    x.strokeStyle = 'rgb(0,255,0)'; x.lineWidth = 1;
+    x.globalAlpha = 1; x.strokeStyle = 'rgb(0,255,0)'; x.lineWidth = 1;
     each((b) => x.strokeRect((-b.w / 2) * k, (-b.d / 2) * k, b.w * k, b.d * k));
+    // B 只存放射大道与环路的走向。街灯光斑不进入线框阶段。
+    x.strokeStyle = 'rgb(0,0,255)'; x.lineWidth = 1.2;
+    for (const a of arterials) {
+      x.beginPath();
+      a.pts.forEach(([u,v],i) => i ? x.lineTo(px(u),px(v)) : x.moveTo(px(u),px(v)));
+      x.stroke();
+    }
     const img = x.getImageData(0, 0, S, S);
     const t = new THREE.DataTexture(new Uint8Array(img.data.buffer), S, S, THREE.RGBAFormat);
     t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
     return t;
   }
-  // ---------- 车流：大道和环路上是连续的光河，街区里的小街零星几辆 ----------
+  // ---------- 车流：按实际车道中心行驶。近处成对的前灯 / 尾灯共用速度和相位 ----------
   function buildCars() {
-    const P = [], D = [], Rr = [], m = low ? 0.4 : 1;
-    const stream = (x0, z0, x1, z1, n, off0, off1) => {
-      const len = Math.hypot(x1 - x0, z1 - z0); if (len < 20) return; const dx = (x1 - x0) / len, dz = (z1 - z0) / len;
+    const P = [], D = [], Rr = [], m = (low ? .58 : 1)*(gen.traffic ?? 1);
+    const random = rng(7453);
+    const stream = (x0, z0, x1, z1, n, road) => {
+      const len = Math.hypot(x1 - x0, z1 - z0); if (len < 9) return;
+      const dx = (x1 - x0) / len, dz = (z1 - z0) / len;
+      const pair = road && Math.hypot(x0, z0) < (low ? 620 : 1250);
       for (let i = 0; i < n; i++) {
-        const lane = R() < 0.5 ? 1 : -1, off = lane * rnd(off0, off1);
-        P.push((lane > 0 ? x0 : x1) + dz * off, 1.1, (lane > 0 ? z0 : z1) - dx * off); D.push(dx * lane, dz * lane, len, 0); Rr.push(rnd(11, 19) / len, R(), R());
+        const dir = random() < .5 ? 1 : -1;
+        const lane = road ? road.island + (Math.floor(random()*road.lanes) + .5)*road.lane : 1.7;
+        const speed = (road ? 10 : 6) + random()*5, phase = random();
+        for (const bulb of (pair ? [-.73, .73] : [0])) {
+          const off = dir*lane + bulb;
+          P.push((dir > 0 ? x0 : x1) - dz*off, .88, (dir > 0 ? z0 : z1) + dx*off);
+          D.push(dx*dir, dz*dir, len, 0); Rr.push(speed/len, phase, random());
+        }
       }
     };
-    for (const a of arterials) for (let i = 0; i < a.pts.length - 1; i += 2) {
-      const p = a.pts[i], q = a.pts[Math.min(i + 2, a.pts.length - 1)], rm = Math.hypot((p[0] + q[0]) / 2, (p[1] + q[1]) / 2); if (rm > (low ? 1400 : 2500)) continue;
-      const len = Math.hypot(q[0] - p[0], q[1] - p[1]); stream(p[0], p[1], q[0], q[1], Math.round(len * 0.11 * m * (rm < 900 ? 1.3 : 1)), 2, a.w / 2 - 3);
+    for (const a of arterials) for (let i = 0; i < a.pts.length - 1; i++) {
+      const p = a.pts[i], q = a.pts[i+1], rm = Math.hypot(p[0], p[1]);
+      if (rm > (low ? 1400 : 2500)) continue;
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      stream(...p, ...q, Math.round(len*.055*a.lanes*m*(rm < 900 ? 1.4 : 1)), a);
     }
     for (const b of blocks) { // 街区之间的小街：沿街区的长边
-      if (b.r > (low ? 1000 : 1900) || R() > 0.22 * m) continue;
-      const cs = Math.cos(b.ang), sn = Math.sin(b.ang), o = (b.d / 2 + b.st) * (R() < 0.5 ? 1 : -1), L = b.w * 1.5 + b.st * 3;
-      stream(b.x - L * cs - o * sn, b.z - L * sn + o * cs, b.x + L * cs - o * sn, b.z + L * sn + o * cs, 2, 1.6, 4.5);
+      if (b.st < 6 || b.r > (low ? 1000 : 1900) || random() >= .26*m) continue;
+      const cs = Math.cos(b.ang), sn = Math.sin(b.ang), o = (b.d / 2 + b.st - 1) * (random() < .5 ? 1 : -1), L = b.w*.5 + b.st;
+      stream(b.x - L * cs - o * sn, b.z - L * sn + o * cs, b.x + L * cs - o * sn, b.z + L * sn + o * cs, 2);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('aD', new THREE.Float32BufferAttribute(D, 4)); g.setAttribute('aR', new THREE.Float32BufferAttribute(Rr, 3));
@@ -309,17 +369,34 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
     geo.setAttribute('aB', new THREE.BufferAttribute(g.B.slice(0, g.vc * 4), 4, true));
     geo.setIndex(new THREE.BufferAttribute(g.I.slice(0, g.ic), 1));
     geo.computeBoundingSphere(); tris += g.ic / 3;
-    const m = new THREE.Mesh(geo, mat); m.matrixAutoUpdate = false; group.add(m); meshes.push(m); return m;
+    const m = new THREE.Mesh(geo, mat);
+    let last = 0;
+    for (let i = 2; i < g.vc*4; i += 4) last = Math.max(last,g.B[i]);
+    m.userData.last = last/255; m.matrixAutoUpdate = false; group.add(m); meshes.push(m); return m;
   }
   function addLines(L) {
     if (!L.p.length) return;
+    for (let i = 0; i < L.b.length; i += 2) L.b[i] = routes.get(L.b[i+1]).rank;
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(L.p, 3)); geo.setAttribute('aB', new THREE.Float32BufferAttribute(L.b, 2));
     geo.computeBoundingSphere(); lineCount += L.p.length / 6;
     const m = new THREE.LineSegments(geo, lineMat); m.matrixAutoUpdate = false; m.renderOrder = 2; group.add(m); lineMeshes.push(m);
   }
   function finalize() {
+    // 同一幢的暗面、线框和窗格在同一刻启程。复用 aB.z 存出发次序。
+    let previous = 0;
+    for (const route of [...routes.values()].sort((a,b) => a.priority - b.priority)) {
+      route.rank = (previous+route.count*.5)/edgeCount;
+      previous += route.count;
+      const angle = Math.round(255*(route.angle/TAU+.5));
+      for (let i = route.start; i < route.end; i++) {
+        route.g.B[4*i+2] = Math.round(255*route.rank);
+        route.g.A[4*i+1] = angle; // 网格与线共用抬升方向。地面单独生成，不写这个字段。
+      }
+      route.g = null;
+    }
     U.uLM.value = buildLightmap();
     const ground = addMesh(buildGround()); ground.userData.ground = true; ground.frustumCulled = false;
+    const streets = addMesh(buildStreets(arterials, gen.roadMark ?? 1, low)); streets.userData.streets = true;
     for (const [k, g] of chunks) { addMesh(g); addLines(lineChunks.get(k)); }
     chunks.clear(); lineChunks.clear();
     // 路灯、障碍灯
@@ -337,7 +414,7 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
       parts.p = parts.r = null; }
     done = true; onProgress(1); resolveReady(stats());
   }
-  const stats = () => ({ buildings: jobs.length, blocks: blocks.length, parks: parks.length, tris, lines: lineCount, points: points.count, lamps: lampPts.length / 3, meshes: meshes.length + lineMeshes.length });
+  const stats = () => ({ lod: [0,1,2].map(level => jobs.filter(j => j.lod === level).length), buildings: jobs.length, blocks: blocks.length, parks: parks.length, tris, lines: lineCount, points: points.count, lamps: lampPts.length / 3, meshes: meshes.length + lineMeshes.length });
   let ji = 0;
   function work() {
     const t0 = performance.now();
@@ -356,11 +433,13 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
     const s = U.uScan.value, band = U.uBand.value;
     for (const m of meshes) {
       if (m.userData.ground) continue;
-      const b = m.geometry.boundingSphere, d = Math.hypot(b.center.x - HOME.x, b.center.z - HOME.z);
-      m.visible = (s - (d + b.radius) - 230) / band - 0.15 < 3.75;
+      if (m.userData.streets) { m.visible = s < RMAX + band*1.5; continue; }
+      // 线框有遮挡才读得出前后关系。楼体起飞后才收走它的深度。
+      m.visible = U.uMorph.value < (1-FLIGHT)*m.userData.last+FLIGHT*.19;
     }
     for (const m of lineMeshes) {
       const b = m.geometry.boundingSphere, d = Math.hypot(b.center.x - HOME.x, b.center.z - HOME.z);
+      m.frustumCulled = U.uMorph.value <= 0; // 航行中会离开原先的包围球
       m.visible = (s - (d - b.radius)) / band + 0.15 > 0.9 && U.uLine.value > 0.004;
     }
     if (lights) lights.visible = cars.visible = U.uLights.value > 0.01 && s < RMAX + band;
@@ -370,7 +449,7 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
   }
 
   return {
-    group, ready, uniforms: U, points, RMAX, sky, stats,
+    group, ready, uniforms: U, points, lineMeshes, routes, RMAX, sky, stats,
     get done() { return done; },
     // scan：波前走到离房间多少米（负数 = 还没开始）
     update(time, scan) { U.uTime.value = time; U.uScan.value = scan; cull(); },

@@ -33,19 +33,6 @@ class Ctx:
         self.W = W
         self.names = names
         self.rig = rig
-        e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
-        e = np.unique(np.sort(e, axis=1), axis=0)
-        self.edges = e
-        self.deg = np.bincount(e.ravel(), minlength=len(P)).astype(float)
-
-    def smooth(self, a, iters):
-        """Average a per-vertex value with its neighbours, `iters` times."""
-        a = np.asarray(a, float).copy()
-        e0, e1 = self.edges[:, 0], self.edges[:, 1]
-        for _ in range(iters):
-            s = np.bincount(e0, weights=a[e1], minlength=len(a)) + np.bincount(e1, weights=a[e0], minlength=len(a))
-            a = 0.5 * a + 0.5 * s / np.maximum(self.deg, 1.0)
-        return a
 
     def w(self, *prefixes):
         cols = [i for i, n in enumerate(self.names) if n.startswith(prefixes)]
@@ -58,10 +45,6 @@ class Ctx:
         """Signed distance on the posed surface, to first order: f over the length of its slope.
         Outside `mask` the seam does not exist (shell); outside `only` it sets no limit."""
         g = np.linalg.norm(surface_gradient(self.P, self.tris, f), axis=1)
-        # the slope is taken from the triangles of the posed surface, and where that surface is
-        # squeezed (the inside of a bent elbow or knee) it jumps from one triangle to the next;
-        # evened out, the lip and the foot of a wall run parallel to the seam instead of in teeth
-        g = self.smooth(g, SLOPE_SMOOTH)
         d = f / np.maximum(g, 1e-9)
         if only is not None:
             d = np.where(only, d, OPEN)
@@ -277,7 +260,6 @@ def layout(c):
     return zones, grooves
 
 
-SLOPE_SMOOTH = 12         # steps of evening out the slope that turns a seam function into a distance (Ctx.dist)
 FACE_NARROW = 0.90        # ... and a little narrower than tall, to stay on the clean patch at the cheeks
 FACE_SEAM = 0.88          # the face plate's outline, as a multiple of the face opening's size (just inside it)
 # the two lines of the waist, as height round the trunk: mean, front-back, and side terms

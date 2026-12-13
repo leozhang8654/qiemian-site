@@ -22,13 +22,18 @@ export class GB {
   }
   _need(v, i) { if (this.vc + v > this.vcap || this.ic + i > this.icap) this._alloc(Math.max(this.vcap * 2, this.vc + v + 1024), Math.max(this.icap * 2, this.ic + i + 2048)); }
   frame(ox, oz, ang) { this.ox = ox; this.oz = oz; this.c = Math.cos(ang); this.s = Math.sin(ang); return this; }
-  bld(bay, fh, bias, seed) { this.bay = bay; this.fh = fh; this.bias = bias; this.seed = seed; return this; }
+  bld(bay, fh, bias, seed) { this.bay = bay; this.fh = fh; this.bias = bias; this.seed = seed; this.levelY = 0; this.bayStart = 0; return this; }
   _v(x, y, z, nx, ny, nz, ao, u, mat, lvl, sty) {
     const k = this.vc++, c = this.c, s = this.s;
     this.P[k * 3] = this.ox + x * c - z * s; this.P[k * 3 + 1] = y; this.P[k * 3 + 2] = this.oz + x * s + z * c;
     this.N[k * 3] = Math.round((nx * c - nz * s) * 127); this.N[k * 3 + 1] = Math.round(ny * 127); this.N[k * 3 + 2] = Math.round((nx * s + nz * c) * 127);
     this.A[k * 4] = Math.round(Math.max(0, Math.min(1, ao)) * 255); this.A[k * 4 + 1] = lvl; this.A[k * 4 + 2] = mat; this.A[k * 4 + 3] = sty;
-    this.U[k * 2] = Math.max(-32000, Math.min(32000, Math.round(u * 10))); this.U[k * 2 + 1] = 0;
+    // 每段按真实层高算层数，避免退台或商铺层以上的窗格和楼板错位。
+    // U 横向是第几个开间 × 存入 aB 的开间宽；纵向 0.01 层。
+    const quantBay = Math.max(5, Math.min(255, Math.round(this.bay * 10)));
+    const col = this.bayStart + u / this.bay;
+    this.U[k * 2] = Math.max(-32000, Math.min(32000, Math.round(col * quantBay)));
+    this.U[k * 2 + 1] = Math.round((Math.round(this.levelY / 3.7) + (y - this.levelY) / this.fh) * 100);
     this.B[k * 4] = Math.min(255, Math.round(this.bay * 10)); this.B[k * 4 + 1] = Math.min(255, Math.round(this.fh * 10)); this.B[k * 4 + 2] = Math.round(this.bias * 255); this.B[k * 4 + 3] = Math.round(this.seed * 255);
     return k;
   }
@@ -149,10 +154,12 @@ function facade(g, e, y0, y1, st, lod) {
   const { A, B, L, t, n } = e, sty = STY[st.k] || 0;
   const nb = Math.max(1, Math.round(L / st.bay)), bay = L / nb;
   const H = y1 - y0, nf = Math.max(1, Math.round(H / st.fh)), fh = H / nf;
-  g.bay = bay; g.fh = fh;
+  g.bay = bay; g.fh = fh; g.levelY = y0;
+  // 沿外墙连续展开，同一层的拐角两侧不再亮起完全相同的一排窗。
+  g.bayStart = e.bayStart ?? 0;
   const uOf = (u) => [A[0] + t[0] * u, A[1] + t[1] * u];
   if (lod > 0 || st.k === 'solid' || L < 2.2) { // 远处：平面立面，窗户由材质画出
-    const mat = st.k === 'solid' ? MAT.SOLID : MAT.FACADE;
+    const mat = st.k === 'solid' ? st.clad : MAT.FACADE;
     g.wall(A, B, y0, y1, n, 0, mat, 0, y0 < 1 ? 0.55 : 0.9, 1, 0, L, sty); return;
   }
   const pd = st.pd, rec = Math.max(pd, st.bd + 0.02), pw = Math.min(st.pw, bay * 0.45), bd = Math.min(st.bd, pd * 0.94 - (pd === st.bd ? 0.05 : 0));
@@ -160,11 +167,9 @@ function facade(g, e, y0, y1, st, lod) {
   // 1 玻璃 / 窗洞（后退）
   g.wall(A, B, y0, y1, n, -rec, st.glass, 0, 0.72, 0.9, 0, L, sty);
   // 2 壁柱（含两端转角柱）
-  const piers = [];
   for (let i = 0; i <= nb; i++) {
     const end = i === 0 || i === nb; if (!end && (st.pe === 0 || i % st.pe)) continue;
     const ua = i === 0 ? 0 : i === nb ? L - pw : i * bay - pw / 2, ub = ua + pw;
-    piers.push([ua, ub]);
     const a = uOf(ua), b = uOf(ub), lv = end ? 0 : 1;
     g.wall(a, b, y0, y1, n, pierFront, st.clad, lv, y0 < 1 ? 0.6 : 0.95, 1, ua, ub, sty);
     // 柱侧面（转角外侧不画，被相邻立面盖住）
@@ -210,11 +215,40 @@ function roof(g, pts, y, lod, mat = MAT.CONC, parapet = 1.1) {
   }
 }
 
+// 每面墙在真实的开间、楼层中无放回地抽样。考虑商铺层高度、退台和近处的幕墙进深。
+// 临时标记只在这面墙生成时有效，复用同一块空间。
+let sampled = new Uint8Array(4096);
+function windows(ctx, e, y0, y1, st, base) {
+  const { parts, lod, R } = ctx;
+  const shop = base && lod === 0 && y1 - y0 > 12 && e.L > 8 ? (base.h || 6) : 0;
+  const n = Math.max(1, Math.round(e.L / st.bay)), nf = Math.max(1, Math.round((y1 - y0 - shop) / st.fh));
+  const fh = (y1 - y0 - shop) / nf;
+  const cells = nf * n;
+  const k = Math.min(cells, Math.round(e.L * (y1 - y0 - shop) * parts.dens));
+  if (!k) return;
+  if (sampled.length < cells) sampled = new Uint8Array(cells * 2);
+  sampled.fill(0, 0, cells);
+  const inset = lod === 0 && st.pd && e.L >= 2.2 ? Math.max(st.pd, st.bd + 0.02) : 0;
+  for (let i = 0; i < k; i++) {
+    let index = Math.floor(R() * n) + n * Math.floor(R() * nf);
+    while (sampled[index]) index = (index + 1) % cells;
+    sampled[index] = 1;
+    const u = (index % n + 0.5) * e.L / n;
+    const y = y0 + shop + (Math.floor(index / n) + 0.5) * fh;
+    if (y < (ctx.plinth ?? 0)) continue;
+    parts.add(e.A[0] + e.t[0] * u - e.n[0] * inset, y, e.A[1] + e.t[1] * u - e.n[1] * inset);
+  }
+}
+
 // 一个体块层：立面 + 屋顶（+ 悬挑时的底面）
 export function tier(g, ctx, pts, y0, y1, st, o = {}) {
+  if (y1 <= y0) return;
   const lod = ctx.lod;
   const es = edges(pts);
+  let bays = 0;
   for (const e of es) {
+    e.bayStart = bays;
+    bays += Math.max(1, Math.round(e.L / st.bay));
     if (o.base && lod === 0 && y1 - y0 > 12 && e.L > 8) { // 底层：沿街店面 / 门厅
       const gh = o.base.h || 6;
       if (o.base.k === 'pilotis') pilotis(g, e, y0, y0 + gh, st);
@@ -224,18 +258,18 @@ export function tier(g, ctx, pts, y0, y1, st, o = {}) {
   }
   if (!o.noRoof) roof(g, pts, y1, lod, o.roofMat, o.parapet ?? (lod === 0 ? 1.1 : 0));
   if (o.under) g.poly(pts, y0, false, st.clad === MAT.GLASS ? MAT.METAL : st.clad, 0, 0.35);
-  // 线框：转角竖线、上下边、楼层线
-  if (ctx.lines) {
-    const L = ctx.lines, every = lod === 0 ? (y1 - y0 > 150 ? 2 : 1) : lod === 1 ? 4 : 0, fh = st.fh;
+  // 线框：转角、屋顶，加上一层层的楼板线。线框阶段的城市就是靠这些白绿色的线读出体量的（负责人要的 Matrix 式的线条城市），
+  // 所以近处每两层一道、中景每三层、远景每六层；太稀就只剩几个空盒子。
+  if (ctx.lines && st.k !== 'louver' && y1 - y0 > 4) {
+    const L = ctx.lines, every = lod === 0 ? 2 : lod === 1 ? 3 : 6;
+    const fh = (y1 - y0) / Math.max(1, Math.round((y1 - y0) / st.fh));
     for (const e of es) {
-      L.seg(e.A, y0, e.A, y1); L.seg(e.A, y1, e.B, y1); L.seg(e.A, y0, e.B, y0);
-      if (every) for (let y = y0 + fh * every; y < y1 - 0.5; y += fh * every) L.seg(e.A, y, e.B, y);
+      if (e.L >= 6 || es.length <= 4) L.seg(e.A, y0, e.A, y1);
+      L.seg(e.A, y1, e.B, y1);
+      if (every && e.L > 6) for (let y = y0 + fh * every; y < y1 - 0.5; y += fh * every) L.seg(e.A, y, e.B, y);
     }
   }
-  // 粒子：从立面上采样
-  if (ctx.parts) {
-    for (const e of es) { const k = Math.round(e.L * (y1 - y0) * ctx.parts.dens); for (let i = 0; i < k; i++) { const u = ctx.R() * e.L, y = y0 + ctx.R() * (y1 - y0); ctx.parts.add(e.A[0] + e.t[0] * u + e.n[0] * 0.3, y, e.A[1] + e.t[1] * u + e.n[1] * 0.3); } }
-  }
+  if (ctx.parts && st.k !== 'louver') for (const e of es) windows(ctx, e, y0, y1, st, o.base);
 }
 function pilotis(g, e, y0, y1, st) { // 底层架空：后退的玻璃门厅 + 一排柱子 + 顶板底面
   const { A, B, L, t, n } = e, back = 3.2, nb = Math.max(1, Math.round(L / 7.5)), bay = L / nb;
@@ -260,23 +294,61 @@ function canopy(g, e, y) { // 入口雨棚
 }
 
 // ---------- 屋顶设备 ----------
+// 设备落在屋面上。机房、风管、水箱按分区排布，不往已有的设备层上再套一个方盒。
 function equipment(g, ctx, pts, y, k = 1) {
   if (ctx.lod > 1) return;
-  const R = ctx.R, bb = bbox(pts), w = bb[2] - bb[0], d = bb[3] - bb[1], cx = (bb[0] + bb[2]) / 2, cz = (bb[1] + bb[3]) / 2;
-  if (w < 8 || d < 8) return;
-  // 机房（带百叶）
-  const mw = w * (0.3 + R() * 0.25), md = d * (0.3 + R() * 0.25), mh = 3.5 + R() * 3;
-  const mp = shp.rect(mw, md, cx + (R() - 0.5) * (w - mw) * 0.5, cz + (R() - 0.5) * (d - md) * 0.5);
-  tier(g, { ...ctx, lines: ctx.lod === 0 ? ctx.lines : null, parts: null }, mp, y, y + mh, style('louver'), { parapet: 0 });
-  if (ctx.lod === 1) return;
-  // 冷却塔
-  if (R() < 0.6 * k) { const n = 1 + ((R() * 3) | 0), r = 1.6 + R() * 1.4, x0 = bb[0] + r + 1, z0 = bb[3] - r - 1.2; for (let i = 0; i < n; i++) { const x = x0 + i * (r * 2 + 0.6); if (x > bb[2] - r) break; g.cyl(x, z0, y, y + r * 1.5, r, r * 0.82, 10, MAT.CONC, 2, 0.9, false); g.cyl(x, z0, y + r * 1.5, y + r * 1.9, r * 0.82, r * 0.9, 10, MAT.CONC, 2, 0.9, false); g.poly(shp.move(shp.ngon(r * 0.78, 10), x, z0), y + r * 1.75, true, MAT.DARK, 3, 0.6); } }
-  // 水箱（老楼）
-  if (R() < 0.35 * k) { const x = bb[0] + 3 + R() * (w - 6), z = bb[1] + 3 + R() * (d - 6), r = 1.8 + R() * 0.9, ly = 2.2; for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.box(x + a * r * 0.6, y, z + b * r * 0.6, 0.22, ly, 0.22, MAT.DARK, 3); g.cyl(x, z, y + ly, y + ly + r * 1.5, r, r, 10, MAT.PANEL, 2, 0.9, false); g.spire(x, z, y + ly + r * 1.5, r * 0.55, r * 1.04, 10, MAT.DARK, 2); }
-  // 空调机组、风管
-  const nh = (R() * 4) | 0; for (let i = 0; i < nh; i++) g.box(bb[0] + 2 + R() * (w - 4), y, bb[1] + 2 + R() * (d - 4), 1.4 + R() * 2.2, 1.1 + R() * 1.2, 1.4 + R() * 2.2, MAT.DARK, 3, 0.85);
-  // 天线
-  if (R() < 0.4 * k) { const x = cx + (R() - 0.5) * w * 0.4, z = cz + (R() - 0.5) * d * 0.4, h = 6 + R() * 14; g.box(x, y, z, 0.35, h, 0.35, MAT.METAL, 3); g.box(x, y + h * 0.6, z, 1.6, 0.12, 0.12, MAT.METAL, 3); }
+  const R = ctx.roofR ?? ctx.R, density = (ctx.roof ?? 1) * k;
+  if (R() >= 0.76 * density) return;
+  const bb = bbox(pts), w = bb[2] - bb[0], d = bb[3] - bb[1];
+  const cx = (bb[0] + bb[2]) / 2, cz = (bb[1] + bb[3]) / 2;
+  if (w < 12 || d < 11) return;
+  const near = ctx.lod === 0, sign = R() < 0.5 ? -1 : 1;
+  if (k > 1 && near && R() < 0.58) {
+    // 老城区的铆接水箱。
+    const x = cx - w * 0.21, r = Math.min(w * 0.12, 2.15);
+    for (const a of [-1,1]) for (const b of [-1,1]) {
+      g.box(x + a * r * 0.59, y, cz + b * r * 0.59, 0.18, 1.86, 0.18, MAT.DARK, 3);
+    }
+    g.cyl(x, cz, y + 1.83, y + 4.8, r, r, 12, MAT.PANEL, 2);
+    g.spire(x, cz, y + 4.8, 0.92, r * 1.06, 12, MAT.METAL, 3);
+  } else {
+    // 检修单元，窄向与楼身平行。两侧格栅和上部溢水檐分出厚度。
+    const mw = Math.min(12.6, w * 0.46), md = Math.min(5.2, d * 0.26);
+    const x = cx - w * 0.12, z = cz + sign * d * 0.17, mh = 1.8 + 1.55 * R();
+    g.box(x, y, z, mw, mh, md, MAT.PANEL, 2);
+    g.box(x, y + mh, z, mw + 0.44, 0.22, md + 0.44, MAT.METAL, 3);
+    if (near) {
+      for (const s of [-1,1]) {
+        const vz = z + s * (md * 0.5 + 0.02);
+        g.wall([x - mw * 0.4, vz], [x + mw * 0.4, vz], y + 0.38, y + mh - 0.22, [0, s], 0, MAT.DARK, 3);
+        for (let hh = 0.46; hh < mh - 0.22; hh += 0.25) {
+          g.box(x, y + hh, vz, mw * 0.825, 0.085, 0.16, MAT.METAL, 3);
+        }
+      }
+    }
+  }
+  // 风机机列。每台出风口都有收边和内凹风井，较远时只保留轮廓。
+  if (R() < 0.73 * density) {
+    const n = Math.min(near ? 4 : 2, Math.floor(w / 6)), z = cz - sign * d * 0.19;
+    const radius = Math.min(d * 0.09, 1.3), step = 2.52 * radius;
+    g.box(cx, y, z, step * n, 0.65, radius * 2.24, MAT.CONC, 3);
+    for (let i = 0; i < n; i++) {
+      const x = cx + (i - (n - 1) * 0.5) * step;
+      g.cyl(x, z, y + 0.65, y + 1.89, radius, radius * 0.76, 8, MAT.PANEL, 3, 0.75, false);
+      if (near) {
+        g.cyl(x, z, y + 1.89, y + 2.37, radius * 0.76, radius * 0.9, 8, MAT.METAL, 3, 1, false);
+        g.cyl(x, z, y + 2.37, y + 2.34, radius * 0.9, radius * 0.73, 8, MAT.METAL, 3, 1, false);
+      }
+      const center = shp.move(shp.ngon(radius * 0.76, 8), x, z);
+      g.poly(center, y + 1.89, true, MAT.VOID, 3, 0.3);
+    }
+    g.box(cx + step * n / 2 - radius, y, cz, 0.86, 0.73, 0.38 * d, MAT.PANEL, 3);
+  }
+  if (R() < 0.2 * density) {
+    const x = cx + w * 0.29, z = cz + sign * d * 0.1, h = 3 + R() * 8;
+    g.box(x, y, z, 0.25, h, 0.25, MAT.METAL, 3);
+    g.box(x, y + h * 0.82, z, 1.46, 0.14, 0.14, MAT.METAL, 3);
+  }
 }
 function bbox(pts) { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (const [x, z] of pts) { a = Math.min(a, x); b = Math.min(b, z); c = Math.max(c, x); d = Math.max(d, z); } return [a, b, c, d]; }
 
@@ -296,25 +368,32 @@ function deco(g, ctx, w, d, h) {
   }
   // 冠：两三级小台 + 尖塔
   for (let i = 0; i < 2; i++) { const s = 1 - i * 0.3; tier(g, ctx, shp.rect(cw * s, cd * s), y, y + 5, style('deco', { clad: MAT.STONE }), { parapet: 0 }); y += 5; }
-  if (R() < 0.75) g.spire(0, 0, y, 18 + R() * 30, Math.min(cw, cd) * 0.22, 4, MAT.METAL, 1);
+  if (R() < 0.29 && h > 102) g.spire(0, 0, y, 7 + R() * 12, Math.min(cw, cd) * 0.22, 4, MAT.METAL, 1);
   return y;
 }
 // 2 现代主义玻璃板楼：底层架空门厅，玻璃幕墙 + 竖框，顶部设备层
 function slab(g, ctx, w, d, h) {
   const R = ctx.R, st = style(R() < 0.5 ? 'curtain' : 'fins'), pts = shp.rect(w, d);
   tier(g, ctx, pts, 0, h, st, { base: { k: 'pilotis', h: 7.5 }, parapet: 0.6 });
-  const mp = shp.rect(w * 0.86, d * 0.7); tier(g, ctx, mp, h, h + 7, style('louver'), { parapet: 0 });
-  equipment(g, ctx, mp, h + 7, 0.5);
-  return h + 7;
+  // 外层的断续支撑肋成为天际线，取代重复的独立机房。
+  if (ctx.lod === 1 && w > 18) {
+    const n = Math.max(2, Math.round(w / 9));
+    for (const s of [-1,1]) for (let i = 0; i <= n; i++) {
+      const x = (i / n - 0.5) * (w - 1.24);
+      g.box(x, 0, s * (d * 0.5 + 0.28), 0.62, h + 1.9, 0.63, MAT.METAL, 1);
+    }
+  }
+  equipment(g, ctx, pts, h, 0.9);
+  return h + 1.9;
 }
 // 3 粗野主义：深格子混凝土立面，上部悬挑，侧面独立交通核
 function brutal(g, ctx, w, d, h) {
-  const R = ctx.R, st = style(R() < 0.55 ? 'grid' : 'ribbon'), y1 = h * (0.5 + R() * 0.15), ov = 2.5 + R() * 2;
+  const R = ctx.R, st = style(R() < 0.55 ? 'grid' : 'ribbon'), y1 = h * (0.5 + R() * 0.15), ov = Math.min(2.5 + R() * 2, Math.min(w,d) * 0.23);
   const low = shp.rect(w - ov * 2, d - ov * 2), up = shp.rect(w, d);
   tier(g, ctx, low, 0, y1, st, { base: { h: 6, canopy: false } });
   tier(g, ctx, up, y1, h, st, { under: true, parapet: 1.6 });
   // 交通核：无窗混凝土塔，高出屋面
-  const cw = Math.min(8, w * 0.18); for (const sx of R() < 0.5 ? [-1] : [-1, 1]) tier(g, ctx, shp.rect(cw, cw, sx * (w / 2 + cw / 2 - 0.5), 0), 0, h + 6, style('solid'), { parapet: 0 });
+  const cw = Math.min(8, w * 0.18); for (const sx of R() < 0.5 ? [-1] : [-1, 1]) tier(g, ctx, shp.rect(cw, cw, sx * (w / 2 - cw / 2 + 0.32), 0), 0, h + 6, style('solid'), { parapet: 0 });
   equipment(g, ctx, shp.rect(w * 0.6, d * 0.6), h, 0.6);
   return h + 6;
 }
@@ -328,12 +407,16 @@ function hkres(g, ctx, w, d, h) {
     const cx = n === 2 ? (i ? 1 : -1) * (w / 4) : 0, th = h * (n === 2 && i ? 0.92 : 1);
     const pts = shp.move(shp.plus(tw, td, tw * 0.46, td * 0.46), cx, 0);
     tier(g, ctx, pts, ph, th, style('balcony', { clad: R() < 0.5 ? MAT.TILE : MAT.CONC }), { parapet: 1.2 });
-    // 屋顶构架（框架）
-    const fp = shp.move(shp.rect(tw * 0.42, td * 0.42), cx, 0); tier(g, ctx, fp, th, th + 6, style('solid'), { parapet: 0 });
-    if (ctx.lod === 0) for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) g.box(cx + a * tw * 0.2, th + 6, b * td * 0.2, 0.5, 4, 0.5, MAT.CONC, 3);
-    top = Math.max(top, th + 10);
+    if (ctx.lod < 2 && ctx.roofR() < 0.57 * ctx.roof) {
+      // 屋顶的开敞构架只沿十字形中央交通核布置。
+      for (const a of [-1,1]) {
+        for (const b of [-1,1]) g.box(cx + a * tw * 0.18, th, b * td * 0.18, 0.44, 3.6, 0.44, MAT.CONC, 3);
+        g.box(cx, th + 3.6, a * td * 0.18, tw * 0.36 + 0.44, 0.35, 0.5, MAT.PANEL, 3);
+        g.box(cx + a * tw * 0.18, th + 3.6, 0, 0.44, 0.35, td * 0.36 - 0.44, MAT.PANEL, 3);
+      }
+      top = Math.max(top, th + 3.95);
+    }
   }
-  equipment(g, ctx, pod, ph, 0.3);
   return top;
 }
 // 5 结构表现主义：两端成对巨柱，楼层“挂”在桁架上，外露斜撑
@@ -420,8 +503,12 @@ function cylinder(g, ctx, w, d, h) {
   const R = ctx.R, r = Math.min(w, d) * 0.46, n = ctx.lod === 0 ? 24 : 14, pts = shp.ngon(r, n, R());
   tier(g, ctx, shp.rect(w, d), 0, 10, style('curtain'), { base: { h: 5 } });
   tier(g, ctx, pts, 10, h, style(R() < 0.6 ? 'balcony' : 'curtain', { clad: MAT.CONC, bay: (2 * Math.PI * r) / n }), { parapet: 1.2 });
-  tier(g, ctx, shp.ngon(r * 0.55, n, 0), h, h + 8, style('louver'), { parapet: 0 });
-  return h + 8;
+  if (ctx.lod < 2 && ctx.roofR() < ctx.roof * 0.58) {
+    const crown = shp.ngon(r * 0.72, n, 0);
+    tier(g, { ...ctx, lod: 1 }, crown, h, h + 3.8, style('louver'), { parapet: 0 });
+    return h + 3.8;
+  }
+  return h;
 }
 // 11 双塔 + 空中连廊
 function twin(g, ctx, w, d, h) {
@@ -449,11 +536,24 @@ function office(g, ctx, w, d, h) {
   const st = style(pick(R, ['curtain', 'fins', 'fins', 'grid']), { clad: R() < 0.5 ? MAT.METAL : MAT.CONC });
   const y1 = R() < 0.5 ? h * 0.82 : h;
   tier(g, ctx, pts, 0, y1, st, { base: { h: 7 }, parapet: 0.8 });
-  if (y1 < h) tier(g, ctx, shp.inset(pts, Math.min(w, d) * 0.12), y1, h, st, { parapet: 0.8 });
-  // 冠：高出屋面的鳍片
-  if (ctx.lod < 2 && R() < 0.6) { const top = shp.inset(pts, Math.min(w, d) * (y1 < h ? 0.12 : 0)), es = edges(top); for (const e of es) { const k = Math.floor(e.L / 3); for (let i = 1; i < k; i++) { const u = (i / k) * e.L, c = [e.A[0] + e.t[0] * u, e.A[1] + e.t[1] * u]; g.box(c[0], h, c[1], 0.3, 7, 0.3, MAT.METAL, 2); } } }
-  else equipment(g, ctx, pts, h, 0.5);
-  return h + 7;
+  const top = y1 < h ? shp.inset(pts, Math.min(w, d) * 0.12) : pts;
+  if (y1 < h) tier(g, ctx, top, y1, h, st, { parapet: 0.8 });
+  // 转角处延续外墙支撑，折成一段有节奏的屋顶边沿。
+  if (ctx.lod < 2 && R() < 0.56) {
+    for (const { A, L, t, n } of edges(top)) {
+      if (L < 6) continue;
+      const k = Math.ceil(L / 6.4);
+      for (let i = 0; i < k; i++) {
+        const u = (i + 0.5) * L / k;
+        const x = A[0] + t[0] * u, z = A[1] + t[1] * u;
+        const y = h + 1.15 + Math.abs(1 - 2 * u / L) * 2.3;
+        g.wall([x - t[0] * 0.22, z - t[1] * 0.22], [x + t[0] * 0.22, z + t[1] * 0.22], 2, y, n, 0.72, MAT.TILE, 1, 0.5, 1);
+        g.wall([x,z], [x + n[0] * 0.72, z + n[1] * 0.72], 2, y, t, 0, MAT.PANEL, 1, 0.4, 0.85);
+      }
+    }
+  }
+  equipment(g, ctx, top, h, 0.88);
+  return h + 3.5;
 }
 // 14 中层街坊楼（填充）
 function midrise(g, ctx, w, d, h) {
@@ -466,9 +566,12 @@ function midrise(g, ctx, w, d, h) {
     equipment(g, ctx, shp.rect(wa, d, -w / 2 + wa / 2, 0), h, 0.9); return h + 4;
   }
   const pts = shp.rect(w, d); tier(g, ctx, pts, 0, h, st, { base: { h: 5, canopy: R() < 0.4 }, parapet: 1 });
-  if (f > 0.65 && w > 16) tier(g, ctx, shp.rect(w * 0.7, d * 0.7, 0, -d * 0.1), h, h + 3.6 * (1 + Math.floor(R() * 2)), st, { parapet: 0.8 });
-  equipment(g, ctx, pts, h, 0.9);
-  return h + 4;
+  const terrace = f > 0.65 && w > 16;
+  const top = terrace ? shp.rect(w * 0.7, d * 0.7, 0, -d * 0.1) : pts;
+  const th = terrace ? h + 3.6 * (1 + Math.floor(R() * 2)) : h;
+  if (terrace) tier(g, ctx, top, h, th, st, { parapet: 0.8 });
+  equipment(g, ctx, top, th, 0.9);
+  return th;
 }
 export const TYPES = { deco, slab, brutal, hkres, hsbc, twist, prism, tokyo, loft, cylinder, twin, capsule, office, midrise };
 export { edges, bbox };

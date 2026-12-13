@@ -68,7 +68,7 @@ export function buildRoom({ figure, figPos, figRot, mirror = true }) {
   for (const [a, b, x, z] of [[PW + 1.6, 1.5, 0, -PD / 2], [PW + 1.6, 1.5, 0, PD / 2], [1.5, PD + 1.6, -PW / 2, 0], [1.5, PD + 1.6, PW / 2, 0]]) add(new THREE.PlaneGeometry(a, b), glowMat, x, H - 0.004, z, { rot: [Math.PI / 2, 0, 0], recv: false });
 
   // 屋面板和楼板的边：从外面看，这是一只玻璃盒子，不是几根悬空的框
-  const fascia = std('#141516', 0.5, 0.7);
+  const fascia = std('#343c3b', 0.41, 0.42);
   add(box(W + 0.7, 0.34, D + 0.7), fascia, 0, H + 0.19, 0, { recv: false });
   add(box(W + 0.5, 0.26, D + 0.5), fascia, 0, -0.135, 0, { recv: false });
 
@@ -97,12 +97,24 @@ export function buildRoom({ figure, figPos, figRot, mirror = true }) {
   add(box(3.0, 0.42, 0.44), wood, -2.9, 0.33, D / 2 - 0.24, { cast: true });
   for (const x of [-4.3, -1.5]) add(box(0.03, 0.12, 0.4), std('#1a1a1a', 0.4, 0.9), x, 0.06, D / 2 - 0.24);
 
+  // 外挑檐的折边、退进的黑色滴水槽和上层压顶。
+  const trim = std('#819690', .29, .58), gasket = std('#111315', .74);
+  for (const [offset, y, thickness, material] of [
+    [.75,H+.065,.029,trim],[.765,H+.127,.052,gasket],[.82,H+.34,.042,trim],
+    [.52,-.04,.036,trim],[.56,-.149,.035,gasket],[.62,-.234,.03,trim],
+  ]) add(box(W+offset,thickness,D+offset), material, 0,y,0, {recv:false});
+
   // ---------- 三面玻璃：竖框、上下横框 ----------
-  const bronze = std('#0d0c0b', 0.42, 0.85);
+  const bronze = std('#3d403f', 0.38, 0.56);
   const glass = new THREE.MeshPhysicalMaterial({ color: '#b9d0ca', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.05, depthWrite: false, envMapIntensity: 1.1, side: THREE.DoubleSide });
   const wall = (len, axis, at) => {
     const n = Math.round(len / 1.63), step = len / n;
-    for (let i = 0; i <= n; i++) { const u = -len / 2 + i * step; axis === 'x' ? add(box(0.055, H, 0.15), bronze, u, H / 2, at) : add(box(0.15, H, 0.055), bronze, at, H / 2, u); }
+    for (let i = 0; i <= n; i++) {
+      const u = -len / 2 + i * step;
+      // 镜头从中央的双宽玻璃穿过。
+      if (axis === 'x' && Math.abs(u) < .01) continue;
+      if (axis === 'x') add(box(.026,H,.018), trim, u,H/2,at-.081);
+      axis === 'x' ? add(box(0.055, H, 0.15), bronze, u, H / 2, at) : add(box(0.15, H, 0.055), bronze, at, H / 2, u); }
     for (const y of [0.04, H - 0.05]) axis === 'x' ? add(box(len, 0.08, 0.16), bronze, 0, y, at) : add(box(0.16, 0.08, len), bronze, at, y, 0);
     const g = add(new THREE.PlaneGeometry(len, H), glass, axis === 'x' ? 0 : at, H / 2, axis === 'x' ? at : 0, { rot: axis === 'x' ? [0, 0, 0] : [0, Math.PI / 2, 0], recv: false });
     g.renderOrder = 8;
@@ -114,8 +126,9 @@ export function buildRoom({ figure, figPos, figRot, mirror = true }) {
 
   // ---------- 人和椅子，脚下一块地毯 ----------
   const fg = new THREE.Group(); fg.position.copy(figPos); fg.rotation.y = figRot; fg.add(figure); group.add(fg);
-  const rugTex = canvasTex(256, 256, (c, w, h) => { c.fillStyle = '#211f1d'; c.fillRect(0, 0, w, h); for (let i = 0; i < 9000; i++) { c.fillStyle = `rgba(${rr() > 0.5 ? '90,84,76' : '0,0,0'},${rr() * 0.16})`; c.fillRect(rr() * w, rr() * h, 1.5, 1.5 + rr() * 2); } }, { repeat: [5, 4] });
-  const rug = add(new THREE.CylinderGeometry(1.75, 1.75, 0.014, 96), std('#ffffff', 0.96, 0, { map: rugTex }), figPos.x, 0.007, figPos.z + 0.05);
+  const rugTex = canvasTex(256, 256, (c, w, h) => { c.fillStyle = '#808080'; c.fillRect(0, 0, w, h); for (let i = 0; i < 9000; i++) { c.fillStyle = `rgba(${rr() > 0.5 ? '255,255,255' : '0,0,0'},${rr() * 0.16})`; c.fillRect(rr() * w, rr() * h, 1.5, 1.5 + rr() * 2); } }, { repeat: [5, 4] });
+  const rugMat = std('#ffffff', 0.96, 0, { map: rugTex });
+  const rug = add(new THREE.CylinderGeometry(1.75, 1.75, 0.014, 96), rugMat, figPos.x, 0.007, figPos.z + 0.05);
   rug.rotation.y = figRot;
   // 接触阴影：椅子和脚下压一层柔和的暗
   const shadowTex = canvasTex(256, 256, (c, w, h) => { const g = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2); g.addColorStop(0, 'rgba(0,0,0,.62)'); g.addColorStop(0.55, 'rgba(0,0,0,.28)'); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(0, 0, w, h); });
@@ -138,13 +151,22 @@ export function buildRoom({ figure, figPos, figRot, mirror = true }) {
   bulb.rotation.x = Math.PI / 2; bulb.position.copy(shadeP).add(new THREE.Vector3(0, 0.0, 0)); lampG.add(bulb);
 
   // 小边几：石面、细钢脚，上面一只杯子和一本书
-  const tb = new THREE.Group(); tb.position.set(0.86, 0, -0.3); fg.add(tb);
+  const tb = new THREE.Group(); tb.position.set(0.755, 0, -0.183); fg.add(tb);
   const stone = std('#262624', 0.3), tAdd = (geo, mat, x, y, z, cast = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cast; m.receiveShadow = true; tb.add(m); return m; };
   tAdd(new THREE.CylinderGeometry(0.23, 0.23, 0.028, 72), stone, 0, 0.5, 0);
   tAdd(new THREE.CylinderGeometry(0.012, 0.012, 0.49, 20), steel, 0, 0.245, 0);
   tAdd(new THREE.CylinderGeometry(0.15, 0.16, 0.018, 64), black, 0, 0.009, 0);
-  tAdd(box(0.15, 0.022, 0.21), std('#1a2622', 0.7), -0.05, 0.525, 0.03).rotation.y = 0.35;
-  tAdd(new THREE.CylinderGeometry(0.038, 0.032, 0.075, 40), std('#d8d2c6', 0.35), 0.09, 0.552, -0.06);
+  const linen = std('#1a2622',.83), paper = std('#baac92',.9);
+  for (const y of [.5155,.536]) tAdd(box(.15,.003,.21),linen,-.05,y,.03).rotation.y = .35;
+  tAdd(box(.145,.018,.205),paper,-.05,.526,.03).rotation.y = .35;
+  tAdd(box(.006,.022,.21),linen,-.118,.526,.055).rotation.y = .35;
+  const china = std('#dad6cb',.18);
+  const profile = [[0,0],[.025,0],[.026,.003],[.03,.006],[.033,.014],[.039,.073],[.038,.075],[.036,.075],[.035,.073],[.03,.018],[.027,.012],[0,.012]];
+  tAdd(new THREE.LatheGeometry(profile.map(v => new THREE.Vector2(...v)),64),china,.095,.514,-.061);
+  tAdd(new THREE.CylinderGeometry(.0344,.034,.002,56),std('#201208',.11),.095,.577,-.061);
+  const handle = new THREE.CatmullRomCurve3([[.035,.061],[.054,.064],[.061,.052],[.058,.035],[.031,.021]].map(([x,y])=> new THREE.Vector3(x,y,0)));
+  tAdd(new THREE.TubeGeometry(handle,20,.0035,8),china,.095,.514,-.061);
+  tAdd(new THREE.CylinderGeometry(.228,.225,.006,72),steel,0,.483,0);
 
   // ---------- 光 ----------
   // 负责人 2026-12-12 定的亮度：试过把天花灯带压暗、只留灯下一圈光的版本，负责人说太暗，要回这一版。不要再往暗里调
@@ -168,8 +190,13 @@ export function buildRoom({ figure, figPos, figRot, mirror = true }) {
   halo.position.set(0, H * 0.5, 0); halo.scale.setScalar(70); halo.renderOrder = 9; group.add(halo);
 
   const lights = [[key, KEY], [cove, COVE], [sky, SKY], [rim, RIM], [niche, NICHE]];
+  let haloK = 0;
   return {
     group, key, halo, floorMat, glass,
+    // Direct 的「房间」里的颜色和塔顶的光晕。地毯的贴图是中灰（线性 0.216），颜色乘回去
+    retune(tune) {
+      stone.color.set(tune.tableColor); rugMat.color.set(tune.rugColor).multiplyScalar(1 / 0.216); haloK = tune.towerGlow;
+    },
     setEnv(tex) { group.traverse((o) => { if (o.isMesh && o.material && 'envMap' in o.material && !o.material.isMeshBasicMaterial) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => { m.envMap = tex; m.needsUpdate = true; }); } }); },
     // k：房间的灯亮多少（扫描波一出发就灭）；dist：镜头离房间多远
     setLevel(k, dist, tune) {
@@ -177,7 +204,8 @@ export function buildRoom({ figure, figPos, figRot, mirror = true }) {
       key.intensity = KEY * k * lv.key; cove.intensity = COVE * k * lv.cove; sky.intensity = SKY * lv.sky * (0.25 + 0.75 * k); rim.intensity = RIM * lv.rim * k; niche.intensity = NICHE * k * lv.niche;
       strip.color.setRGB(1, 0.62, 0.34).multiplyScalar(2.2 * k); bulb.material.color.setRGB(1, 0.74, 0.46).multiplyScalar(4.5 * k);
       if (refl) refl.visible = dist < 45 && k > 0.02;
-      halo.material.opacity = k * Math.min(1, Math.max(0, (dist - 200) / 700)) * 0.5; halo.scale.setScalar(15 + Math.min(dist, 900) * 0.014);
+      // 远看时塔顶的一团暖光。负责人不要这个额外的灯光（备注 2），默认关掉；房间自己的灯从窗里看得见
+      halo.material.opacity = haloK * k * Math.min(1, Math.max(0, (dist - 200) / 700)) * 0.5; halo.scale.setScalar(15 + Math.min(dist, 900) * 0.014); halo.visible = haloK > 0.001;
     },
     lights,
   };

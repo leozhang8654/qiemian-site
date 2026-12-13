@@ -8,21 +8,24 @@ export const TUNE_DEFAULTS = {
   // 画面
   exposure: 1, fov: 1, bloom: 1, grain: 0.02, vignette: 0.55, tint: 1, ca: 1, parallax: 1,
   // 房间
-  lampKey: 1, lampCove: 1, roomSky: 1, roomRim: 1, roomNiche: 1,
+  lampKey: 1, lampCove: 1, roomSky: 1, roomRim: 1, roomNiche: 1, tableColor: '#b4a48d', rugColor: '#211f1d', towerGlow: 0,
   // 房间里的人偶（材质；体型和脸在 Blender 脚本里，见 README「制作流程」）
-  figColor: '#d9d8d5', figRough: 0.3, figCoat: 0.8, figCoatRough: 0.05, jointColor: '#2d2f32', jointRough: 0.52, figEnv: 1.5, figAO: 1,
+  figColor: '#d9e0e2', figRough: 0.38, figCoat: 0.51, figCoatRough: 0.16, jointColor: '#2d2f32', jointRough: 0.52, figEnv: 1.5, figAO: 1.16, chairColor: '#462126',
   // 城市
-  cityBright: 1, winBright: 1, streetBright: 1, fog: 1,
+  cityBright: 1, winBright: 1, streetBright: 1, fog: 1, skyDepth: 1, interior: 1, reflections: 1, facadeTrim: 1,
+  // 转化：扫描波之后，白绿色的线和点
+  scanBright: 1, clayBright: 1, blueprint: 1, lineHold: 1, storeys: 1, flightLight: 1, drawLength: 1, planBright: 1,
   // 城市的规划（打开页面时生成一次，改完要刷新）
-  cityHmax: 236, cityDome: 1, cityPark: 0.07,
+  cityHmax: 236, nearDetail: 1, cityDome: 1, cityPark: 0.07, cityArchitecture: 1, cityRoof: 1, traffic: 1, roadMark: 1,
   // 巨人（城市重组成的那个人）
-  giantKey: 1, giantGroove: 1, giantLit: 1, giantRim: 1, giantAO: 1,
+  giantKey: 1, giantGroove: 1, giantLit: 0.57, giantRim: 1, giantAO: 1,
   // 玻璃：一块块落下切开他
   glassPace: 4, glassOverlap: 1.12, glassGravity: 2, glassDrop: 1, glassDip: 1, glassOrder: 0,
   glassThick: 1, glassHeight: 1, glassEdge: 1, glassHot: 1, glassRefl: 1, glassTint: 1, glassLine: 1,
-  shockSize: 1, shockBright: 1, shake: 1,
+  shockSize: 1, shockBright: 0.53, shake: 0.8,
   // 点云和切片
-  pointSize: 1, sliceGap: 1.6, sliceShear: 1.5,
+  pointSize: 1, pointEnergy: .08, pointLift: 1, pointBend: 1, exitPace: 1.93, morphEase: .75, morphPace: 1.65,
+  sliceGap: 3.93, sliceShear: 1.55, sliceGlass: .1, inactiveDim: 0, cutLight: 1, spreadPace: 2.2,
 };
 
 export const tune = { values: { ...TUNE_DEFAULTS }, cams: [], layout: {}, text: {} };

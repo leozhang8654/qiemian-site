@@ -1,10 +1,13 @@
 # fig2_base.py — the neutral rest body of the mannequin.
 #
 # Starts from the MakeHuman base (see fig2_mh.py), an even female/male mix, and removes what
-# makes it a particular person: eyes, nose, mouth and ears become one calm surface, the chest
+# makes it a particular person: eyes, nose, mouth and ears are taken out and the whole head
+# becomes one smooth, egg-like surface (round_head: a fitted, gently bent surface, so the face
+# continues the skull and the jaw; head_snap puts the subdivided head exactly on it), the chest
 # is flattened, navel and groin are closed over, nails are smoothed away, the five toes are
-# replaced by a single toe cap. Topology stays one closed, all-polygon surface, and every
-# vertex keeps skin weights so the body can be posed afterwards.
+# replaced by a single toe cap with a round nose, and the trunk is calmed (small anatomy out,
+# large forms kept). Topology stays one closed, all-polygon surface, and every vertex keeps
+# skin weights so the body can be posed afterwards.
 import bpy, bmesh, math
 import numpy as np
 from mathutils import Vector
@@ -15,12 +18,14 @@ from fig2_geom import Topo, unit, smoothstep, smooth, taubin, taubin_normal, smo
 HEIGHT = 1.78             # standing height, metres
 MALE_SHARE = 0.62         # of the shape mix: narrow hips and level shoulders, neither sex's chest or pelvis
 # The build. The owner found the average build too heavy ("太壮") and asked for a young person's
-# frame: lean, light limbs, little muscle bulk. MakeHuman's scales, 0.5 = average, 0 = least.
+# frame: lean, light limbs, little muscle bulk (then 0.22 / 0.12); then a step thinner still
+# ("再瘦一点"): slender and young, not gaunt, which is the 0.12 / 0.04 set here. MakeHuman's
+# scales, 0.5 = average, 0 = least. Below about 0.10 / 0.02 the waist pinches in and the pelvis
+# starts to show.
 MUSCLE = 0.12
 WEIGHT = 0.04
 TOE_STEPS = (0.13, 0.26, 0.39, 0.52, 0.64, 0.75, 0.84)   # sections of the toes' hull the toe cap follows (share of their reach)
 TOE_NOSE = (1.0, 7, 2.5)  # ... then a round nose out to this share of the reach, in this many rings, this square
-STERNUM = (0.045, 0.095)  # half width of the front of the upper chest that moves with the chest alone (full, none)
 TRUNK_CALM = 40           # steps of smoothing across the trunk's surface (small anatomy out, large forms kept)
 HEAD_SCALE = 0.955        # the head a little smaller than the average head: about 7.8 heads tall
 FACE_HALF_WIDTH = 0.052   # the opening cut for the face patch: half width, and how far above the eyes
@@ -36,7 +41,6 @@ HEAD_SMOOTH = 0.3
 FACE_WINDOW = (60.0, -42.0, 38.0)
 HEAD_BLEND = (0.12, 0.65)       # head weight over which the rounding fades out down the neck
 HEAD_JOIN = (0.02, 0.95, 40, 40)   # ... the band whose radius is let settle afterwards, how long, and how long it is smoothed across
-HEAD_RELAX = 0                  # steps of evening out the points on the rigid part of the head
 HEAD_RIGID = (0.955, 0.995)     # head weight from which the head is rigid: it lies on the fitted surface
 
 FACE_BONES = ('oris', 'levator', 'oculi', 'orbicularis', 'risorius', 'temporalis', 'special', 'tongue', 'eye.', 'jaw')
@@ -295,16 +299,6 @@ def round_head(V, topo, wh, E0, ear_l, ear_r, log=print):
     Vn = V.copy()
     Vn[act] = (c + d * rf[:, None])[act]
     dr = (rf - r)[act]
-    # the face patch is a finer grid than the skull round it; on the rigid part of the head the
-    # points are evened out over the new surface (each step: toward the neighbours' middle, then
-    # back onto the surface), so the change of density leaves no line in the shading
-    wr = 0.5 * smoothstep(HEAD_RIGID[0], HEAD_RIGID[1], wh)
-    mv = np.flatnonzero(wr > 0)
-    for _ in range(HEAD_RELAX):
-        X = Vn + wr[:, None] * (topo.mean_nb(Vn) - Vn)
-        e = X[mv] - c
-        e /= np.linalg.norm(e, axis=1, keepdims=True)
-        Vn[mv] = c + e * (sh_basis(np.stack([e[:, 0], e[:, 2], e[:, 1]], axis=1), HEAD_SH)[0] @ coef)[:, None]
     # under the jaw the rays from the centre run almost along the throat, so the settling above
     # cannot reach the small folds there; the join is smoothed once more, across the surface
     wn = smoothstep(0.0, 0.10, wh) * (1.0 - smoothstep(0.85, 0.97, wh))
@@ -677,7 +671,6 @@ def build_rest(root, log=print):
     if ROUND_HEAD:
         V, hc, hcoef = round_head(V, topo, wh, E0, ear_c[1], ear_c[-1], log=log)
         head_sh = dict(c=hc, coef=hcoef)
-    return_extra = {}
 
     def refill(region, tag, rings=2):
         """Replace a patch of the surface by a clean grid and let it settle."""
@@ -725,17 +718,6 @@ def build_rest(root, log=print):
     for sfx in ('.L', '.R'):
         W[:, col2['breast' + sfx]] = 0.0
     W /= np.maximum(W.sum(axis=1, keepdims=True), 1e-9)
-    # the breastbone moves with the chest: the collar bones and the neck no longer pull the front
-    # of the upper chest to one side when the shoulders come forward and the head bows (that bent
-    # the chest's centre line just under the collar). Their share there goes to the top spine bone.
-    n1 = bones['neck01']['head']
-    k = ((1.0 - smoothstep(STERNUM[0], STERNUM[1], np.abs(V[:, 0])))
-         * (1.0 - smoothstep(n1[2] - 0.045, n1[2] - 0.005, V[:, 2])) * smoothstep(n1[2] - 0.26, n1[2] - 0.20, V[:, 2])
-         * (1.0 - smoothstep(n1[1] - 0.045, n1[1] - 0.015, V[:, 1])))
-    for n in ('clavicle.L', 'clavicle.R', 'shoulder01.L', 'shoulder01.R', 'neck01', 'neck02', 'neck03'):
-        moved = W[:, col2[n]] * k
-        W[:, col2[n]] -= moved
-        W[:, col2['spine01']] += moved
     # navel
     mid = (np.abs(V[:, 0]) < 0.03) & (V[:, 1] < 0.0) & (V[:, 2] > 0.55 * V[:, 2].max()) & (V[:, 2] < 0.70 * V[:, 2].max())
     S = smooth(V, topo, 30, 0.5)

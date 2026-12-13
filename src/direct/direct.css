@@ -1,19 +1,37 @@
 /* Direct mode：只在开发服务器里有的调设计工具，样子和网站本身分开。从音乐网站移植。 */
 .direct-panel {
-  position: fixed; top: 12px; right: 12px; z-index: 10010; width: 300px;
-  max-height: calc(100vh - 24px); overflow: auto;
+  position: fixed; top: var(--direct-top, 12px); z-index: 10010; width: min(300px, 100vw - 24px);
+  display: flex; flex-direction: column; overflow: hidden;
+  max-height: calc(100dvh - var(--direct-top, 12px) - 12px);
   font: 12px/1.4 ui-sans-serif, system-ui, "Noto Sans SC", sans-serif; color: #e9e6df;
   background: rgb(20 19 18 / .92); border: 1px solid rgb(255 255 255 / .12); border-radius: 10px;
   backdrop-filter: blur(10px); box-shadow: 0 12px 40px rgb(0 0 0 / .45);
 }
-.direct-panel .tp-rotv { box-shadow: none; border-radius: 10px 10px 0 0; }
+.direct-panel .tp-rotv { box-shadow: none; border-radius: 0; }
 .direct-panel[hidden] { display: none; }
+.direct-body { overflow: auto; overscroll-behavior: contain; }
+.direct-head { display: flex; align-items: center; flex: none; border-bottom: 1px solid rgb(255 255 255 / .08); padding-right: 5px; }
+.direct-grip {
+  display: flex; align-items: center; gap: 9px; flex: 1; height: 36px; padding-left: 12px;
+  font-weight: 600; letter-spacing: .16em; text-transform: uppercase;
+  user-select: none; -webkit-user-select: none; touch-action: none;
+}
+.direct-grip::before {
+  content: ''; width: 9px; height: 14px;
+  background: radial-gradient(circle, #b6afa6 1px, transparent 1.3px) 0 0 / 4.5px 4.5px;
+}
+.direct-panel .direct-grip { cursor: grab !important; }
+.direct-panel .direct-grip:active { cursor: grabbing !important; }
+.direct-head button { height: 28px; padding: 0 8px; border-radius: 5px; color: #bcb7b2; }
+.direct-head button:hover { color: #fff; background: rgb(255 255 255 / .09); }
+.direct-head :focus-visible { outline-offset: -3px; }
 
 .direct-layer { position: fixed; inset: 0; z-index: 10000; display: none; }
 .direct-layer[data-mode="pin"] { display: block; cursor: crosshair; }
 .direct-layer[data-mode="free"] { display: block; cursor: grab; outline: 2px solid #ff3b6b; outline-offset: -2px; }
 
 .direct-pins { position: fixed; inset: 0; z-index: 10001; pointer-events: none; }
+body:not(.is-directing) .direct-pins { display: none; }
 .direct-pin {
   position: absolute; translate: -50% -50%; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px;
   display: grid; place-items: center; pointer-events: auto; cursor: help;
@@ -88,7 +106,3 @@
 .direct-textbox__buttons [hidden] { display: none; }
 .direct-textbox button { padding: 6px 10px; border: 0; border-radius: 6px; background: rgb(255 255 255 / .12); color: inherit; font: 600 12px/1.2 ui-sans-serif, system-ui, sans-serif; cursor: pointer !important; }
 .direct-textbox .is-primary { background: #ff3b6b; color: #fff; }
-
-/* 面板开着时，把页面右上角的按钮和切片说明让出来 */
-body.is-directing .hud { right: 324px; }
-body.is-directing .panel { right: 324px; }

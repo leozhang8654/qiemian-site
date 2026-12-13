@@ -19,6 +19,68 @@ async function post(route, body) {
   return res.json();
 }
 
+// 工具位置只在本标签页里记住。标题栏固定在外面，长面板内部滚动，拖到下方也能继续操作。
+function mountPanel(shell) {
+  const key = 'qiemian.direct.panel';
+  const head = el('header', 'direct-head'), body = el('div', 'direct-body');
+  const grip = el('span', 'direct-grip', 'Direct');
+  grip.tabIndex = 0;
+  grip.title = '拖动或用方向键移动面板，双击或按 Home 复位';
+  const reset = el('button', 'direct-reset', '复位'), fold = el('button', 'direct-fold', '收起');
+  reset.title = '面板移回右上角';
+  fold.setAttribute('aria-expanded', 'true');
+  head.append(grip, reset, fold); shell.append(head, body);
+
+  let pos = null, drag = null;
+  try { pos = JSON.parse(sessionStorage.getItem(key)); } catch { /* 存储不可用时仍能拖动 */ }
+  function place(x = pos?.x, y = pos?.y) {
+    if (shell.hidden) return;
+    const edge = 12;
+    const maxX = innerWidth - shell.offsetWidth - edge;
+    const maxY = innerHeight - (body.hidden ? head.offsetHeight + 2 : 194) - edge;
+    pos = {
+      x: Math.max(edge, Math.min(maxX, Number.isFinite(x) ? x : maxX)),
+      y: Math.max(edge, Math.min(maxY, Number.isFinite(y) ? y : edge)),
+    };
+    shell.style.left = pos.x + 'px';
+    shell.style.setProperty('--direct-top', pos.y + 'px');
+  }
+  function remember() {
+    try { sessionStorage.setItem(key, JSON.stringify(pos)); } catch { /* 仅当前页面有效 */ }
+  }
+  function home() { pos = null; place(); remember(); }
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button || !e.isPrimary) return;
+    grip.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, dx: e.clientX - pos.x, dy: e.clientY - pos.y };
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (drag?.id === e.pointerId) place(e.clientX - drag.dx, e.clientY - drag.dy);
+  });
+  grip.addEventListener('lostpointercapture', () => { drag = null; remember(); });
+  grip.addEventListener('dblclick', home);
+  grip.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 40 : 10;
+    if (e.key === 'Home') home();
+    else if (e.key === 'ArrowLeft') place(pos.x - step, pos.y);
+    else if (e.key === 'ArrowRight') place(pos.x + step, pos.y);
+    else if (e.key === 'ArrowUp') place(pos.x, pos.y - step);
+    else if (e.key === 'ArrowDown') place(pos.x, pos.y + step);
+    else return;
+    e.preventDefault(); remember();
+  });
+  reset.addEventListener('click', home);
+  fold.addEventListener('click', () => {
+    body.hidden = !body.hidden;
+    fold.textContent = body.hidden ? '展开' : '收起';
+    fold.setAttribute('aria-expanded', String(!body.hidden));
+    place();
+  });
+  addEventListener('resize', () => place());
+  place();
+  return { body, place };
+}
+
 // api：{ P 场景, tune, stages 阶段名, stage() 现在的阶段序号, goTo(y) 滚到某个位置, land(t) 落到某一刻 }
 export function mount(api) {
   const { P, tune } = api;
@@ -44,9 +106,10 @@ export function mount(api) {
     : mode === 'text' ? '文字 · 点任何文字改写或改样式 · 拖动移动 · ⌘Z 撤销 · Esc 退出' : '';
 
   /* ---------- 面板 ---------- */
-  const pane = new Pane({ container: shell, title: 'Direct' });
+  const panel = mountPanel(shell);
+  const pane = new Pane({ container: panel.body });
   const status = { where: '' };
-  pane.addBinding(status, 'where', { readonly: true, label: '现在' });
+  const readout = pane.addBinding(status, 'where', { readonly: true, label: '现在' });
   const pinBtn = pane.addButton({ title: '写备注   N' });
   const freeBtn = pane.addButton({ title: '自由镜头   C' });
   const moveBtn = pane.addButton({ title: '移动   M' });
@@ -58,7 +121,7 @@ export function mount(api) {
   textBtn.on('click', () => setMode(mode === 'text' ? null : 'text'));
 
   // 镜头：看、改、存这一刻的镜头（camera.js）。自由镜头也在那里
-  cam = mountCamera({ P, tune, pane, layer, api, toast, refreshBanner: () => setBanner(modeHint()), pushUndo: (fn) => past.push(fn), saveTune });
+  cam = mountCamera({ P, tune, pane, layer, api, toast, refreshBanner: () => setBanner(modeHint()), pushUndo: pushCameraUndo, saveTune });
 
   // 滑块、开关和颜色，按 schema.js 生成
   for (const group of SCHEMA) {
@@ -106,13 +169,13 @@ export function mount(api) {
 
   const list = el('ol', 'direct-notes');
   const listHead = el('p', 'direct-notes__head');
-  shell.append(listHead, list);
+  panel.body.append(listHead, list);
 
   /* ---------- 工具切换 ---------- */
-  function setMode(next) {
+  function setMode(next, pose) {
     if (mode === 'free' && next !== 'free') cam.stopFree();
     mode = next;
-    if (mode === 'free') cam.startFree();
+    if (mode === 'free') cam.startFree(pose);
     layer.dataset.mode = mode === 'move' || mode === 'text' ? '' : mode || '';
     texter.set(mode === 'text');
     mover.set(mode === 'move');
@@ -150,7 +213,7 @@ export function mount(api) {
       scrollT: round(P.t, 4), story: round(P.storyT(), 4),
       target: s ? { id: s.id, title: `切片 ${s.no} ${s.name}`, kind: 'slice' } : null,
       scrollY: Math.round(scrollY), viewport: [innerWidth, innerHeight],
-      point: [Math.round(x), Math.round(y)], camera: currentCamera(), freeCamera: mode === 'free',
+      point: [Math.round(x), Math.round(y)], camera: currentCamera(), freeCamera: cam.dirty(),
     };
     openDraft(x, y, context, capture(x, y));
   });
@@ -189,7 +252,8 @@ export function mount(api) {
     pins.replaceChildren();
     if (mode === 'free') return;
     for (const n of notes) {
-      if (n.status !== 'open' || n.freeCamera || !n.point || Math.abs(n.scrollY - scrollY) > 24) continue;
+      if (n.status !== 'open' || n.freeCamera || !n.point) continue;
+      if (n.story != null ? Math.abs(n.story - P.storyT()) > 0.002 : Math.abs(n.scrollY - scrollY) > 24) continue;
       const p = el('span', 'direct-pin', String(n.id));
       p.style.left = n.point[0] / n.viewport[0] * innerWidth + 'px';
       p.style.top = n.point[1] / n.viewport[1] * innerHeight + 'px';
@@ -218,9 +282,12 @@ export function mount(api) {
     }));
   }
   function showNote(n) {
-    setMode(null); api.goTo(n.scrollY);
-    if (n.freeCamera) { setTimeout(() => { mode = 'free'; cam.startFree(n.camera); layer.dataset.mode = 'free'; setBanner(modeHint()); }, 400); return; }
-    setTimeout(drawPins, 400);
+    if (cam.dirty()) return toast('先存或放弃改动（Enter / Esc）');
+    setMode(null);
+    // 窗口高度和滚动节奏都可能变。旧备注没有剧情时间时才用当时的像素位置。
+    if (n.story != null) api.land(n.story); else api.goTo(n.scrollY);
+    if (n.freeCamera && n.camera) setMode('free', n.camera);
+    drawPins();
   }
   async function loadNotes() {
     notes = await (await fetch('/__direct/notes')).json(); renderList(); drawPins();
@@ -231,12 +298,22 @@ export function mount(api) {
   /* ---------- 撤销（移动、改文字、复位） ---------- */
   const shape = () => JSON.stringify({ layout: tune.layout, text: tune.text });
   const past = []; let present = shape();
+  let camUndo = null, camAt = 0;
+  // 镜头的撤销（备注 1：“一次只能撤回一小点”）。连着做的调整——滚轮一格一格推拉、拖一下再拖一下、
+  // 滑块来回拨——只要中间停顿不超过 1.5 秒，就合成一步：⌘Z 一次回到这一串调整开始之前。
+  // 存、放弃、回到内置镜头各是单独的一步（tweak = false）。
+  function pushCameraUndo(fn, tweak) {
+    const now = performance.now();
+    if (!tweak || past.at(-1) !== camUndo || now - camAt > 1500) { past.push(fn); camUndo = tweak ? fn : null; }
+    camAt = now;
+  }
   function saveLayout() {
     const now = shape();
     if (now !== present) { past.push(present); if (past.length > 400) past.shift(); present = now; }
     saveTune();
   }
   function undo() {
+    camUndo = null;
     const back = past.pop();
     if (!back) return toast('没有可以撤销的');
     if (typeof back === 'function') { back(); setTimeout(() => toast('已撤销'), 400); return; }
@@ -261,7 +338,7 @@ export function mount(api) {
     else if (key === 'h') toggle();
     else if (e.key === 'Escape' && mode && !draft) setMode(null);
     else if (e.key === 'Escape' && !draft && cam.dirty()) cam.discard();
-    else if (e.key === 'Enter' && !draft && cam.dirty() && (!mode || mode === 'free')) cam.save();
+    else if (e.key === 'Enter' && !draft && !e.target.closest?.('.direct-panel button') && cam.dirty() && (!mode || mode === 'free')) cam.save();
     else return;
     e.preventDefault(); e.stopImmediatePropagation();
   }, true);
@@ -270,14 +347,14 @@ export function mount(api) {
   function toggle(show = shell.hidden) {
     shell.hidden = !show;
     document.body.classList.toggle('is-directing', show);
-    if (!show) setMode(null);
+    if (show) panel.place(); else setMode(null);
   }
 
   /* ---------- 读数、备注 ---------- */
   setInterval(() => {
     const k = api.stage(), u = P.storyT();
     const where = `${api.stages[k]} · ${Math.round(P.t * 100)}%${tune.cams.some((c) => Math.abs(c[0] - u) < 0.006) ? ' · 自定镜头' : ''}`;
-    if (status.where !== where) { status.where = where; pane.refresh(); }
+    if (status.where !== where) { status.where = where; readout.refresh(); drawPins(); }
   }, 250);
 
   loadNotes().then(() => {

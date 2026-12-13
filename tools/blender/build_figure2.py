@@ -10,7 +10,10 @@
 #
 # What it makes
 #   A faceless, sexless, segmented demonstration mannequin: off-white shell panels over a dark
-#   under-layer, seated in the pose of Rodin's Thinker on a cantilevered tube chair.
+#   under-layer, seated in the pose of Rodin's Thinker on a cantilevered tube chair. The head is
+#   one smooth egg-like surface (fig2_base.round_head; after subdivision the rigid head is put
+#   exactly on it with its own normals, head_snap), and the posed surface is smoothed once more
+#   after subdivision, before the seams are cut (fig2_pose.calm_subdivided).
 #   The body starts from the MakeHuman base mesh, rig and weights (CC0, read as plain data from
 #   assets-src/third_party/makehuman; see assets-src/CREDITS.md). It is neutralised, posed with
 #   its skeleton, and only then cut into shells, so the surfaces run through the pose like a

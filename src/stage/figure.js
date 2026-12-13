@@ -13,9 +13,7 @@ const KINDS = 5;
 
 // 读入模型，按材质合并成一份几何：position、normal、aKind、aAO，按种类分组（房间里用材质数组）
 export async function loadFigure(url, onProgress = () => {}) {
-  let gltf;
-  try { gltf = await new GLTFLoader().loadAsync(url, (e) => { if (e.total) onProgress(e.loaded / e.total); }); }
-  catch (err) { console.warn('figure.glb 没能读入，先用占位的体块：', err); gltf = { scene: standIn() }; }
+  const gltf = await new GLTFLoader().loadAsync(url, (e) => { if (e.total) onProgress(e.loaded / e.total); });
   const byKind = Array.from({ length: KINDS }, () => []);
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse((o) => {
@@ -54,24 +52,6 @@ export async function loadFigure(url, onProgress = () => {}) {
   geo.setIndex(new THREE.BufferAttribute(I, 1));
   geo.computeBoundingSphere(); geo.boundingBox = boxAll.clone();
   return { geo, boxFig, boxAll, tris: ic / 3 };
-}
-
-// 模型读不到时的占位体块（只为了场景还能跑，正式画面不该出现）
-function standIn() {
-  const g = new THREE.Group(), m = (name) => Object.assign(new THREE.MeshBasicMaterial(), { name });
-  const put = (geo, mat, x, y, z, rx = 0) => { const o = new THREE.Mesh(geo, m(mat)); o.position.set(x, y, z); o.rotation.x = rx; g.add(o); };
-  put(new THREE.SphereGeometry(0.105, 32, 24), 'body', 0, 1.2, 0.32);
-  put(new THREE.CapsuleGeometry(0.15, 0.36, 8, 24), 'body', 0, 0.86, 0.1, 0.45);
-  for (const s of [-1, 1]) {
-    put(new THREE.CapsuleGeometry(0.075, 0.34, 8, 20), 'body', s * 0.11, 0.52, 0.2, Math.PI / 2);
-    put(new THREE.CapsuleGeometry(0.055, 0.36, 8, 20), 'body', s * 0.12, 0.25, 0.42);
-    put(new THREE.CapsuleGeometry(0.045, 0.24, 8, 20), 'body', s * 0.2, 0.82, 0.26, 1.0);
-    put(new THREE.SphereGeometry(0.05, 20, 14), 'joint', s * 0.12, 0.5, 0.42);
-  }
-  put(new THREE.BoxGeometry(0.56, 0.09, 0.56), 'chair_leather', 0, 0.4, 0);
-  put(new THREE.BoxGeometry(0.56, 0.5, 0.07), 'chair_shell', 0, 0.68, -0.3, -0.2);
-  for (const s of [-1, 1]) put(new THREE.BoxGeometry(0.03, 0.36, 0.5), 'chair_frame', s * 0.27, 0.18, 0);
-  return g;
 }
 
 // ---------- 1 房间里的人偶 ----------
@@ -142,6 +122,7 @@ const VIRT_FS = /* glsl */ `
   #if NB > 0
   uniform float uBX[NB], uBY[NB], uBA[NB];   // 每块玻璃：在哪一刀（局部 x）、下沿落到多高、有多实
   #endif
+  uniform float uScale;
   varying vec3 vL; varying vec3 vW; varying vec3 vN; varying float vK, vA;
   ${GLSL_NOISE}
   // 一条细线在一个像素里占多少：近看是清楚的细缝，远到比像素还细时自然淡成一点点均匀的暗，不会变成一片点阵
@@ -160,7 +141,7 @@ const VIRT_FS = /* glsl */ `
     float ao = clamp(1. - (1. - clamp(vA, 0., 1.))*uAOg, 0., 1.);
     vec3 col = base*(vec3(.03,.045,.046)*(.3 + .7*fill)*ao + vec3(.5,.56,.54)*uKeyK*pow(key, 1.4)*mix(.18, 1., ao*ao));
     // 建筑的痕迹：楼层线、开间线、亮着的房间
-    vec3 q = vW/vec3(3.6, 4.2, 3.6);
+    vec3 q = vL*uScale/vec3(3.6, 4.2, 3.6);
     float fl = gline(q.y, .035), bx = max(gline(q.x, .022), gline(q.z, .022));
     float big = max(gline(q.y/6., .012), max(gline(q.x/6., .009), gline(q.z/6., .009)));
     vec3 jade = vec3(.5,.92,.76);
@@ -171,13 +152,13 @@ const VIRT_FS = /* glsl */ `
     float far = smoothstep(.25, .8, max(fwidth(q.y), max(fwidth(q.x), fwidth(q.z))));
     float litP = (chair ? .02 : .055)*uLitK;
     float lit = step(1. - litP, hsh)*(.75 + .25*sin(uTime*(.3 + hsh*2.) + hsh*40.));
-    vec3 wc = mix(vec3(1.,.8,.55), vec3(.7,.95,.9), step(.4, h11(hsh*91.)));
+    vec3 wc = mix(vec3(.87,1.,.956), vec3(.51,.91,.75), step(.4, h11(hsh*91.)));
     col += mix(wc*lit, wc*litP, far)*1.1*(joint ? 0. : 1.);
     // 轮廓光
     float fr = pow(1. - max(dot(N, V), 0.), 3.4);
     col += jade*fr*(joint ? .1 : .2)*uRimK;
     // 正在成形的那一圈
-    col += vec3(.8,1.,.92)*exp(-max(uReveal - vW.y, 0.)/6.)*.55;
+    col += vec3(.8,1.,.92)*exp(-max(uReveal - vW.y, 0.)/5.)*mix(.39,.085,abs(N.y));
     // 玻璃穿过身体的地方：沿着相交的那一圈亮一道细线，刀口（玻璃的下沿）正切到的地方最亮
     #if NB > 0
     for (int k = 0; k < NB; k++) {
@@ -196,7 +177,7 @@ const VIRT_FS = /* glsl */ `
 // 切口：一张建筑剖面。楼板、柱网、亮着的房间，外圈一道剖切线
 const CAP_VS = /* glsl */ `varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix*vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`;
 const CAP_FS = /* glsl */ `
-  uniform sampler2D uMask; uniform float uTime, uShow, uHover, uDim, uSeed, uTexel; uniform vec2 uSize;
+  uniform sampler2D uMask; uniform float uTime, uShow, uHover, uDim, uSeed, uTexel, uCutK; uniform vec2 uSize;
   varying vec2 vUv; varying vec3 vW;
   ${GLSL_NOISE}
   float ln(float c, float hw){ float w = max(fwidth(c), 1e-5), d = abs(fract(c + .5) - .5); return clamp((min(d + .5*w, hw) - max(d - .5*w, -hw))/w, 0., 1.); }
@@ -224,13 +205,13 @@ const CAP_FS = /* glsl */ `
     float hsh = h21(cell + uSeed*31.), litP = mix(.03, .085, isBody)*(1. - .7*core);
     float room = smoothstep(.1, .16, cf.x)*smoothstep(.1, .16, 1. - cf.x)*smoothstep(.12, .2, cf.y)*smoothstep(.06, .12, 1. - cf.y);
     float lit = step(1. - litP, hsh)*(.8 + .2*sin(uTime*(.25 + hsh*1.5) + hsh*50.));
-    vec3 wc = mix(vec3(1.,.7,.4), mix(vec3(.82,.95,1.), vec3(.5,1.,.8), step(.6, h11(hsh*17.))), step(.68, h11(hsh*91.)));
+    vec3 wc = mix(vec3(.84,1.,.95),vec3(.45,1.,.76),step(.58,h11(hsh*17.)));
     col += mix(wc*lit*room*(.5 + .5*cf.y), wc*litP*.55, far)*1.7;
     // 椅子的剖面：斜线填充
     float hatch = ln((p.x + p.y)/5., .1);
     col = mix(col, vec3(.01,.016,.015) + jade*hatch*.16, (1. - isBody));
     col += vec3(.85,1.,.94)*edge*.8;
-    col *= (.55 + .45*uShow)*(1. + .45*uHover)*uDim;
+    col *= (.55 + .45*uShow)*(1. + .45*uHover)*uDim*uCutK;
     gl_FragColor = vec4(col*uShow, 1.);
   }`;
 
@@ -281,7 +262,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
   // --- 切片 ---
   const NB = slices - 1;   // 玻璃的块数 = 刀数
   const paneU = { uBX: { value: cuts.slice(1, slices) }, uBY: { value: new Array(NB).fill(9) }, uBA: { value: new Array(NB).fill(0) } };
-  const giantU = { uKeyK: { value: 1 }, uGrooveK: { value: 1 }, uLitK: { value: 1 }, uRimK: { value: 1 }, uAOg: { value: 1 }, uLineK: { value: 1 } };
+  const giantU = { uScale: { value: K }, uKeyK: { value: 1 }, uGrooveK: { value: 1 }, uLitK: { value: 1 }, uRimK: { value: 1 }, uAOg: { value: 1 }, uLineK: { value: 1 }, uCutK: { value: 1 } };
   const capGeo = new THREE.PlaneGeometry(half * 2, half * 2);
   const slabs = [];
   for (let i = 0; i < slices; i++) {
@@ -297,13 +278,16 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
     for (const [k, sign] of [[i, -1], [i + 1, 1]]) {
       if (!masks[k]) continue;
       const cm = new THREE.ShaderMaterial({ vertexShader: CAP_VS, fragmentShader: CAP_FS, side: THREE.DoubleSide,
-        uniforms: { uMask: { value: masks[k] }, uTime: shared.uTime, uShow: shared.uCap, uHover: mat.uniforms.uHover, uDim: mat.uniforms.uDim, uSeed: { value: k * 0.37 + 0.11 }, uTexel: { value: 1 / S }, uSize: { value: new THREE.Vector2(half * 2 * K, half * 2 * K) } } });
+        uniforms: { uMask: { value: masks[k] }, uTime: shared.uTime, uShow: shared.uCap, uHover: mat.uniforms.uHover, uDim: mat.uniforms.uDim, uSeed: { value: k * 0.37 + 0.11 }, uTexel: { value: 1 / S }, uCutK: giantU.uCutK, uSize: { value: new THREE.Vector2(half * 2 * K, half * 2 * K) } } });
       const cap = new THREE.Mesh(capGeo, cm);
       // 掩膜是从 +X 往 −X 看着画的：屏幕向右是 −Z。平面绕 Y 转 +90° 后，它的 +x 正好朝 −Z
       cap.rotation.y = Math.PI / 2; cap.position.set(cuts[k] + sign * 0.00004, cy, cz); cap.frustumCulled = false;
       g.add(cap); caps.push(cap);
     }
-    slabs.push({ group: g, mesh, mat, caps, a: cuts[i], b: cuts[i + 1], hv: 0, baseZ: 0, box: new THREE.Box3(new THREE.Vector3(cuts[i], box.min.y, box.min.z), new THREE.Vector3(cuts[i + 1], box.max.y, box.max.z)) });
+    const bounds = new THREE.Box3(), point = new THREE.Vector3();
+    for (const vi of lists[i]) bounds.expandByPoint(point.fromBufferAttribute(pos,vi));
+    const center = bounds.getCenter(new THREE.Vector3());
+    slabs.push({ group: g, mesh, mat, caps, center, a: cuts[i], b: cuts[i + 1], hv: 0, baseZ: 0, box: new THREE.Box3(new THREE.Vector3(cuts[i], box.min.y, box.min.z), new THREE.Vector3(cuts[i + 1], box.max.y, box.max.z)) });
   }
 
   // --- 玻璃：切开他的是八块和他一样巨大的玻璃，一块接一块从天上砸下来 ---
@@ -421,9 +405,12 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
         const p = paneAt(cut, j), a = p.on * glass, u = m.material.uniforms;
         // 拉开时，玻璃待在两片之间的缝里跟着走，不会插进哪一片
         m.position.set(cuts[j + 1] + (j + 0.5 - mid) * sw * gap, p.y, cz - (j + 0.5 - mid) * sw * shear);
-        u.uA.value = a; u.uV.value = p.v; m.visible = a > 0.003;
+        m.userData.opacity = a; u.uA.value = a; u.uV.value = p.v; m.visible = a > 0.003;
         paneU.uBY.value[j] = p.y; paneU.uBA.value[j] = gap < 0.02 ? a : 0;
       });
+    },
+    isolate(k) {
+      panes.forEach(m => { m.material.uniforms.uA.value = m.userData.opacity * (1-k); });
     },
     // 落地以后过了多少秒（真实时间，由 world.js 记），给冲击波和底边的闪光
     hits(ages) { ages.forEach((a, j) => { shockU.uAge.value[j] = a; panes[j].material.uniforms.uFlash.value = a < 3 ? Math.exp(-a * 7) : 0; }); shock.visible = ages.some((a) => a < 5); },
@@ -432,7 +419,22 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
       group.updateMatrixWorld(true); let best = -1, bd = Infinity;
       slabs.forEach((s, i) => {
         inv.copy(s.group.matrixWorld).invert(); ray.copy(raycaster.ray).applyMatrix4(inv);
-        if (ray.intersectBox(s.box, hit)) { const d = hit.distanceToSquared(ray.origin); if (d < bd) { bd = d; best = i; } }
+        if (!ray.intersectBox(s.box, hit)) return;
+        // 包围盒只用于粗筛。表面沿用着色器的切割范围，截面沿用真实绕数掩膜。
+        const hits = raycaster.intersectObject(s.mesh, false);
+        if (shared.uCap.value > .002) raycaster.intersectObjects(s.caps,false,hits);
+        for (const h of hits) {
+          if (h.distance >= bd) break;
+          if (h.object === s.mesh) {
+            hit.copy(h.point).applyMatrix4(inv);
+            if (hit.x < s.a || hit.x > s.b) continue;
+          } else {
+            const data = h.object.material.uniforms.uMask.value.image.data;
+            const k = 4*(Math.min(S-1,Math.floor(h.uv.y*S))*S + Math.min(S-1,Math.floor(h.uv.x*S)));
+            if (!data[k] && !data[k+1]) continue;
+          }
+          bd = h.distance; best = i; break;
+        }
       });
       return best;
     },

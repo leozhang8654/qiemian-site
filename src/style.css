@@ -73,13 +73,15 @@ body.is-directing .chips{display:flex}
 .labels button{position:absolute;left:0;top:0;min-width:44px;min-height:44px;margin:-44px 0 0 -22px;display:grid;place-items:end center;font:400 var(--t-xs)/1 var(--mono);letter-spacing:.14em;color:var(--mut);opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--d) var(--ease),color var(--d) var(--ease),visibility 0s var(--d)}
 .labels.is-on button{opacity:1;visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease),color var(--d) var(--ease)}
 .labels button.is-hot{color:var(--jade)}
-.labels.has-focus button:not(.is-hot){opacity:.2}
+.labels.has-focus button:not(.is-hot){opacity:.8}
+.labels.has-focus{display:flex;inset:11% 0 auto;justify-content:center}
+.labels.has-focus button{position:static;transform:none!important;margin:0;place-items:center;min-width:0;width:min(9vw,60px)}
+.labels button.is-hot{text-decoration:underline;text-underline-offset:7px}
 
 .slice-note{position:absolute;z-index:6;left:var(--pad);top:50%;transform:translateY(-50%);opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--d) var(--ease),visibility 0s var(--d)}
 .slice-note.is-on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease)}
 .slice-note__no{font:900 clamp(4rem,2rem + 6vw,8rem)/1 var(--serif);letter-spacing:.02em}
 .slice-note__of{font:300 var(--t-l)/1 var(--mono);color:var(--mut);letter-spacing:.1em}
-.slice-note__text{margin:.9rem 0 .4rem;font:400 var(--t-l)/1.5 var(--serif);letter-spacing:.1em;color:var(--mut)}
 
 .end{position:absolute;z-index:5;left:50%;bottom:calc(var(--pad) + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--d) var(--ease),visibility 0s var(--d)}
 .end.is-on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease)}
@@ -116,28 +118,43 @@ body.is-directing .chips{display:flex}
 
 /* 没有 3D 时的静帧 */
 .fallback{min-height:100dvh;padding:var(--pad);display:flex;flex-direction:column;gap:clamp(24px,5vw,64px)}
+.fallback[hidden]{display:none}
+button{-webkit-tap-highlight-color:transparent}
 .fallback__head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:12px}
 .fallback__note{font-size:var(--t-s);color:var(--mut);letter-spacing:.08em}
 .fallback__list{display:grid;gap:clamp(28px,6vw,80px);max-width:1280px;margin:0 auto;width:100%}
 .fallback__list img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;background:#05080a}
 .fallback__list .caption__label{margin-top:16px}
 .fallback__list .caption__line{text-shadow:none}
-body.no-gl main,body.no-gl .loader{display:none}
+body.no-gl main,body.no-gl .loader,body.no-gl .skip-link{display:none}
+html.reduce *,html.reduce *::before,html.reduce *::after{animation:none!important;transition-duration:.01ms!important}
 
 /* 窄屏和竖屏 */
 @media (max-width:720px){
-  .chapters{top:auto;bottom:calc(var(--pad) + 7.5rem + env(safe-area-inset-bottom));transform:none}
+  .chapters{top:auto;bottom:calc(var(--pad) + 5rem + env(safe-area-inset-bottom));left:var(--pad);right:auto;transform:none;flex-direction:row;gap:0}
+  .chapters button{justify-content:flex-start;flex-direction:column;gap:7px;min-width:min(13vw,58px);padding-top:9px;align-items:flex-start}
+  .chapters button[aria-current="true"]::after{width:24px}
   .chapters button span{display:none}
-  .title{bottom:calc(var(--pad) + 8.5rem)}
+  .title{bottom:calc(var(--pad) + 8.1rem)}
   .caption{max-width:calc(100vw - var(--pad)*2 - 56px)}
   .mark__en{display:none}
-  .slice-note{top:auto;bottom:calc(var(--pad) + 6rem);transform:none}
+  .slice-note{top:auto;bottom:calc(var(--pad) + env(safe-area-inset-bottom));transform:none;display:flex;align-items:center;gap:22px}
+  .slice-note__no{font-size:2.75rem}
+  .labels,.labels.has-focus{display:flex;inset:25% 0 auto;justify-content:center}
+  .labels.has-focus{top:17%}
+  .labels button,.labels.has-focus button{position:static;transform:none!important;margin:0;place-items:center;min-width:0;width:10.5vw}
   .hint{display:none}
   /* 停在切面上时，那一行字让位给「从头再看 / 索引」 */
   .end{left:var(--pad);transform:none;align-items:flex-start}
   .stage:has(.end.is-on) .caption,.stage:has(.slice-note.is-on) .caption{opacity:0}
 }
 @media (max-height:480px) and (orientation:landscape){
+  .chapters{left:auto;right:12px;top:50%;bottom:auto;transform:translateY(-50%);flex-direction:column;align-items:flex-end}
+  .chapters button{flex-direction:row;justify-content:flex-end;align-items:center;padding-top:0;min-width:42px}
+  .chapters button span,.end__hint,.hint{display:none}
+  .labels{display:flex;inset:7% 0 auto;justify-content:center}
+  .labels button{position:static;transform:none!important;margin:0;place-items:center;min-width:0;width:7vw}
+  .end{left:50%;transform:translateX(-50%);bottom:4px}
   .title{bottom:calc(var(--pad) + 4.6rem)}
   .title__cn{font-size:clamp(3rem,22vh,6rem)}
   .caption__line{font-size:1.125rem;margin-top:.4rem}

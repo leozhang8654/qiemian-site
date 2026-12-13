@@ -16,14 +16,14 @@ export const CAM_KEYS = new Set(['camInfo', 'camAz', 'camEl', 'camDist', 'camFov
 export function mountCamera({ P, tune, pane, layer, api, toast, refreshBanner, pushUndo, saveTune }) {
   const camAt = (u) => tune.cams.findIndex((c) => Math.abs(c[0] - u) < NEAR);
   let draft = null;       // [位置, 看向, 视野角]：改了还没存的镜头；null = 跟着时间轴走
-  let free = null;        // 自由镜头：{ cam, controls, loop }
+  let free = null;        // 自由镜头，独立于取景滑块的拖动
   let syncing = false;    // 程序在刷新滑块，不算改动
   let dragFrom;           // 这一次拖动开始前的草稿（撤销回到这里）；undefined = 不在拖动
   const S = { camInfo: '', camAz: 0, camEl: 0, camDist: 1, camFov: 30, camX: 0, camY: 0, camZ: 0 };
 
   /* ---------- 面板 ---------- */
   const folder = pane.addFolder({ title: '镜头（这一刻）', expanded: true });
-  folder.addBinding(S, 'camInfo', { readonly: true, label: '现在' });
+  const readout = folder.addBinding(S, 'camInfo', { readonly: true, label: '现在' });
   folder.addButton({ title: '◀ 上一个关键帧' }).on('click', () => hop(-1));
   folder.addButton({ title: '下一个关键帧 ▶' }).on('click', () => hop(1));
   const SLIDER_AT = 3;     // 取景那一组在这个文件夹里的位置（重建时放回原处）
@@ -57,7 +57,7 @@ export function mountCamera({ P, tune, pane, layer, api, toast, refreshBanner, p
     const [p, l, f] = v, dx = p[0] - l[0], dy = p[1] - l[1], dz = p[2] - l[2], d = Math.hypot(dx, dy, dz) || 1e-6;
     Object.assign(S, { camAz: deg(Math.atan2(dx, dz)), camEl: deg(Math.asin(Math.max(-1, Math.min(1, dy / d)))), camDist: d, camFov: f, camX: l[0], camY: l[1], camZ: l[2] });
     syncing = true;
-    if (!fits()) buildSliders(); else pane.refresh();
+    if (!fits()) buildSliders(); else sliders.refresh();
     syncing = false;
   }
   // 滑块 → 取景
@@ -68,19 +68,22 @@ export function mountCamera({ P, tune, pane, layer, api, toast, refreshBanner, p
 
   /* ---------- 草稿 ---------- */
   function put(v) {               // 让画面显示 v（草稿或时间轴上的镜头）
-    if (free) { free.cam.position.fromArray(v[0]); free.controls.target.fromArray(v[1]); }
+    if (free) {
+      free.cam.position.fromArray(v[0]); free.controls.target.fromArray(v[1]);
+      free.cam.fov = v[2]; free.controls.update(); free.cam.updateMatrixWorld();
+    }
     P.view(draft || free ? v : null);
   }
   function setDraft(v) {          // 撤销、放弃都走这里
     draft = clone(v);
-    const shown = draft || P.timelineView();
+    const shown = draft || free?.origin || P.timelineView();
     put(shown); show(shown); info(); refreshBanner();
   }
   function slide(ev) {
     if (syncing) return;
     if (dragFrom === undefined) dragFrom = clone(draft);
     draft = fromSliders(); put(draft);
-    if (ev.last) { const from = dragFrom; dragFrom = undefined; pushUndo(() => setDraft(from)); }
+    if (ev.last) { const from = dragFrom; dragFrom = undefined; pushUndo(() => setDraft(from), true); }
     info(); refreshBanner();
   }
 
@@ -90,7 +93,8 @@ export function mountCamera({ P, tune, pane, layer, api, toast, refreshBanner, p
     const before = structuredClone(tune.cams), was = clone(draft);
     const i = camAt(u); if (i >= 0) tune.cams[i] = key; else tune.cams.push(key);
     tune.cams.sort((a, b) => a[0] - b[0]);
-    draft = null; P.retune({ cams: tune.cams }); saveTune(); put(P.timelineView());
+    if (free) free.origin = null;
+    draft = null; P.retune({ cams: tune.cams }); saveTune(); setDraft(null);
     pushUndo(() => { tune.cams = before; P.retune({ cams: tune.cams }); saveTune(); setDraft(was); });
     info(); refreshBanner(); toast(`已存为剧情时间 ${u} 的镜头 · ⌘Z 撤销`);
   }
@@ -117,29 +121,38 @@ export function mountCamera({ P, tune, pane, layer, api, toast, refreshBanner, p
     api.land(k.t); setTimeout(() => { setDraft(null); }, 60);
   }
 
-  /* ---------- 自由镜头：鼠标拖动转、右键平移、滚轮推拉，每一下都进草稿 ---------- */
+  /* ---------- 自由镜头：拖动、平移、双指缩放各记一步 ---------- */
+  // OrbitControls 为每个 wheel 消息都发一对 start/end。标记滚轮，交给撤销栈合并连续的推拉。
+  layer.addEventListener('wheel', () => {
+    if (free && free.before === undefined) free.wheel = true;
+  }, { capture: true, passive: true });
+
   function startFree(pose) {
     const v = pose ? [pose.pos, pose.look, pose.fov ?? P.getView()[2]] : draft || P.getView();
     const cam = P.camera.clone(); cam.position.fromArray(v[0]);
-    const controls = new OrbitControls(cam, layer); controls.enableDamping = true; controls.target.fromArray(v[1]);
-    free = { cam, controls, loop: 0 };     // 从备注打开的取景只是看，不算改动；拖了才进草稿
-    controls.addEventListener('start', () => { dragFrom = clone(draft); });
+    // 编辑时让镜头跟手，避免松手后的惯性又把刚撤销的取景写回草稿。
+    const controls = new OrbitControls(cam, layer);
+    free = { cam, controls, origin: pose ? v : null, wheel: false };
+    put(v); show(v);
+    controls.addEventListener('start', () => {
+      if (free.before === undefined) free.before = clone(draft);   // 双指进出会重复派发 start
+    });
     controls.addEventListener('end', () => {
-      const from = dragFrom; dragFrom = undefined;
-      if (JSON.stringify(from) !== JSON.stringify(draft)) pushUndo(() => setDraft(from));   // 只是点了一下，不记
+      const from = free.before; free.before = undefined;
+      if (from !== undefined && JSON.stringify(from) !== JSON.stringify(draft)) pushUndo(() => setDraft(from), true);
+      free.wheel = false;
     });
     controls.addEventListener('change', () => {
-      if (dragFrom === undefined && !draft) return;      // 还没动过（阻尼的余波也算在拖动里）
-      draft = [cam.position.toArray(), controls.target.toArray(), draft ? draft[2] : S.camFov];
+      if (free.before === undefined) return;
+      cam.updateMatrixWorld();
+      draft = [cam.position.toArray(), controls.target.toArray(), cam.fov];
       P.view(draft); show(draft); info();
     });
-    const tick = () => { free.loop = requestAnimationFrame(tick); controls.update(); };
-    P.view(v); show(v); tick();
   }
   // 退出自由镜头时改动留着（还是草稿），等 Enter 存或 Esc 放弃
   function stopFree() {
     if (!free) return;
-    cancelAnimationFrame(free.loop); free.controls.dispose(); free = null;
+    free.controls.dispose(); free = null;
     P.view(draft || null); refreshBanner();
   }
 
@@ -149,7 +162,7 @@ export function mountCamera({ P, tune, pane, layer, api, toast, refreshBanner, p
     const t = P.storyT(), k = P.keys.find((x) => Math.abs(x.t - t) < ON_KEY);
     const where = k ? (k.custom ? '自定关键帧' : '内置关键帧') : '两个关键帧之间';
     const text = `${t.toFixed(4)} · ${where}${draft ? ' · 改了没存' : ''}`;
-    if (S.camInfo !== text) { S.camInfo = text; syncing = true; pane.refresh(); syncing = false; }
+    if (S.camInfo !== text) { S.camInfo = text; readout.refresh(); }
   }
   // 没在改的时候，滑块跟着时间轴上的镜头走
   setInterval(() => {

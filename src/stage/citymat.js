@@ -345,7 +345,7 @@ export function makeCityMaterials({ U, msaa = true }) {
           vec2 g = vWP.xz/19.; vec2 gi = floor(g); float gh = h21(gi), gfw = max(fwidth(g.x), fwidth(g.y));
           float dens = smoothstep(.25, .75, vn2(vWP.xz*.0016 + 3.))*smoothstep(.2, .6, vn2(vWP.xz*.0058));
           float blob = smoothstep(.42, .05, length(fract(g) - .5 + (vec2(gh, h21(gi + 3.)) - .5)*.8))*step(.62, gh)*(.4 + 1.6*h21(gi + 7.));
-          col += lampC*mix(blob*2.2, .32, smoothstep(.3, 1., gfw))*dens*.2*streetOn*smoothstep(uRmax - 300., uRmax + 150., rr);
+          col += lampC*mix(blob*2.2, .32, smoothstep(.12, .45, gfw))*dens*.2*streetOn*smoothstep(uRmax - 300., uRmax + 150., rr);
         }
         // 波前在表面上留的亮线：不带每栋楼各自的偏移，是一个干净的圆
         float s0 = (uScan - min(rr, uRmax) - max(vWP.y, 0.)*.35)/uBand;
@@ -433,11 +433,17 @@ export function makeCityMaterials({ U, msaa = true }) {
         if (aK.x < .5) {
           vC = mix(vec3(1.,.6,.26), vec3(.82,.9,1.), smoothstep(.56,.74, vn2(position.xz*.0013 + 7.)));
           vA = on*uStreet*(.45 + .55*aK.y)*exp(-d*.00026);
-          gl_PointSize = clamp(uPx*k*150./d, 1.1*uPx, 4.5*uPx);
+          // 远处的灯比一个像素还小：直接画 1 个像素，镜头一动它就在像素之间跳，一闪一闪。
+          // 至少画 3 个像素宽，亮度按面积折回去（和原来画 1 个像素时一样亮），不再闪
+          float sz = max(uPx*k*150./d, 1.1*uPx), drawn = clamp(sz, 3.*uPx, 4.5*uPx);   // sz：原来画的大小
+          vA *= (sz/drawn)*(sz/drawn);
+          gl_PointSize = drawn;
         } else {
           float bl = .25 + .75*smoothstep(.55, .62, fract(uTime*.42 + aK.y));
           vC = vec3(1.,.1,.07); vA = on*bl*exp(-d*.00014);
-          gl_PointSize = clamp(uPx*k*380./d, 1.4*uPx, 5.*uPx);
+          float sz = max(uPx*k*380./d, 1.4*uPx), drawn = clamp(sz, 3.*uPx, 5.*uPx);
+          vA *= (sz/drawn)*(sz/drawn);
+          gl_PointSize = drawn;
         }
         gl_Position = projectionMatrix*mv; }`,
     fragmentShader: /* glsl */ `
@@ -460,7 +466,9 @@ export function makeCityMaterials({ U, msaa = true }) {
         float toward = dot(vec2(aD.x, aD.y), normalize(cameraPosition.xz - p.xz));
         vC = toward > 0. ? vec3(1.,.93,.8)*1.2 : vec3(1.,.09,.05)*.85;
         vA = on*uStreet*smoothstep(0., .04, k)*(1. - smoothstep(.96, 1., k))*exp(-d*.0003);
-        gl_PointSize = clamp(uPx*projectionMatrix[1][1]*250./d, 1.25*uPx, 4.5*uPx);
+        float sz = max(uPx*projectionMatrix[1][1]*250./d, 1.25*uPx), drawn = clamp(sz, 3.*uPx, 4.5*uPx);   // 同路灯：不画比 3 像素小的点
+        vA *= (sz/drawn)*(sz/drawn);
+        gl_PointSize = drawn;
         gl_Position = projectionMatrix*mv; }`,
     fragmentShader: /* glsl */ `
       uniform float uVis; varying vec3 vC; varying float vA;

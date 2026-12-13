@@ -4,6 +4,7 @@
 //   cams    自定义镜头关键帧：[[剧情时间, [x,y,z], [目标x,y,z], 视野角], ...]，同一时刻会替换内置的关键帧
 //   layout  Move 工具：选择器 → { x, y（vw/vh 偏移）, s（缩放）, hidden }
 //   text    Text 工具：选择器 → { text, size, font, weight, italic }
+//   copy    程序填进去的文字（章节名、章节说明、切片编号、索引条目）的改写：键 → 文字，键见各元素的 data-copy
 export const TUNE_DEFAULTS = {
   // 画面
   exposure: 1, fov: 1, bloom: 1, grain: 0.02, vignette: 0.55, tint: 1, ca: 1, parallax: 1,
@@ -28,7 +29,7 @@ export const TUNE_DEFAULTS = {
   sliceGap: 3.93, sliceShear: 1.55, sliceGlass: 1, dropFirst: true, inactiveDim: 0, cutLight: 1, spreadPace: 2.2,
 };
 
-export const tune = { values: { ...TUNE_DEFAULTS }, cams: [], layout: {}, text: {} };
+export const tune = { values: { ...TUNE_DEFAULTS }, cams: [], layout: {}, text: {}, copy: {} };
 
 export const tuneReady = fetch(import.meta.env.BASE_URL + 'tune.json', { cache: 'no-store' })
   .then((r) => (r.ok ? r.json() : {}))
@@ -39,6 +40,7 @@ export const tuneReady = fetch(import.meta.env.BASE_URL + 'tune.json', { cache: 
     tune.cams = saved.cams || [];
     tune.layout = saved.layout || {};
     tune.text = saved.text || {};
+    tune.copy = saved.copy || {};
     return tune;
   });
 
@@ -46,5 +48,5 @@ export const tuneReady = fetch(import.meta.env.BASE_URL + 'tune.json', { cache: 
 export function tuneToSave() {
   const values = {};
   for (const [k, v] of Object.entries(tune.values)) if (v !== TUNE_DEFAULTS[k]) values[k] = v;
-  return { values, cams: tune.cams, layout: tune.layout, text: tune.text };
+  return { values, cams: tune.cams, layout: tune.layout, text: tune.text, copy: tune.copy };
 }

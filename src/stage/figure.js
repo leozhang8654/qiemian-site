@@ -337,7 +337,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
       const m = new THREE.Mesh(glassGeo, new THREE.ShaderMaterial({ vertexShader: GLASS_VS, fragmentShader: GLASS_FS, transparent: true, depthWrite: false,
         blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,   // 预乘：自己的光加上去，身后的东西压暗 a
         uniforms: { uA: { value: 0 }, uV: { value: 0 }, uFlash: { value: 0 }, uH: { value: gH }, uW: { value: gW }, uKey: shared.uKey, ...glassU } }));
-      m.visible = false; m.renderOrder = 7; m.frustumCulled = false; s.group.add(m); sheets.push({ m, plane, side });
+      m.visible = false; m.renderOrder = 7; m.frustumCulled = false; s.group.add(m); sheets.push({ m, plane, side }); (s.panes ||= []).push(m);
     }
   });
   const panes = sheets.map((sh) => sh.m);
@@ -356,7 +356,8 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
           float a = uAge[k]; if (a > 5.) continue;
           float dd = length(vec2(abs(vL.x - uSX[k]), max(abs(vL.z - uCz) - uHW, 0.)));
           float g = 1. - exp(-a*2.2), r = .8*g*uR, w = (.006 + .05*g)*uR;
-          sum += exp(-pow((dd - r)/w, 2.))*exp(-a*1.3)*.9;                                       // 冲击波
+          float q = (dd - r)/w;   // 不用 pow(负数, 2.)：在有的显卡上是 NaN，泛光会把它放大成黑色方块
+          sum += exp(-q*q)*exp(-a*1.3)*.9;                                       // 冲击波
           sum += exp(-dd/.014)*exp(-a*5.)*1.6;                                                     // 落地那一下
           sum += smoothstep(r, r*.3, dd)*(.35 + .65*vn2(vL.xz*34. + vec2(a*.6, 0.)))*exp(-a*1.1)*.22; // 扬起的尘
         }
@@ -393,6 +394,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
   };
 
   const ray = new THREE.Ray(), inv = new THREE.Matrix4(), hit = new THREE.Vector3();
+  const glassBox = new THREE.Box3();
   return {
     group, slabs, cuts, sw, half, cy, cz, K,
     fx: [...panes, shock],                                  // 预热时要一起编译的东西
@@ -444,12 +446,17 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
       slabs.forEach((s, i) => {
         if (s.gone) return;
         inv.copy(s.group.matrixWorld).invert(); ray.copy(raycaster.ray).applyMatrix4(inv);
-        if (!ray.intersectBox(s.box, hit)) return;
+        // 粗筛：玻璃在的时候用玻璃那么大的盒子（玻璃比人高、比椅子宽）
+        const gb = s.panes.some((m) => m.visible) ? glassBox.set(glassBox.min.set(s.a - 0.01, -0.01, cz - gW / 2), glassBox.max.set(s.b + 0.01, gH * G.height, cz + gW / 2)) : s.box;
+        if (!ray.intersectBox(gb, hit)) return;
         // 包围盒只用于粗筛。表面沿用着色器的切割范围，截面沿用真实绕数掩膜。
         const hits = raycaster.intersectObject(s.mesh, false);
         if (shared.uCap.value > .002) raycaster.intersectObjects(s.caps,false,hits);
+        // 夹着这一片的两块玻璃也能点：点玻璃就是选这一片
+        raycaster.intersectObjects(s.panes.filter((m) => m.visible), false, hits);
         for (const h of hits) {
           if (h.distance >= bd) break;
+          if (s.panes.includes(h.object)) { bd = h.distance; best = i; break; }
           if (h.object === s.mesh) {
             hit.copy(h.point).applyMatrix4(inv);
             if (hit.x < s.a || hit.x > s.b) continue;

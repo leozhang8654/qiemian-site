@@ -35,6 +35,11 @@ FACE_BOTTOM = 0.084
 # The head keeps its refilled face, with brow and jaw: the fully rounded egg head reads too blank.
 # ROUND_HEAD = True switches the egg head on.
 ROUND_HEAD = False
+# Softening the head without changing its shape (when ROUND_HEAD is off): only where the surface
+# bends sharply (the ridge above the face plate, the corners of the face front, the chin point) is
+# it smoothed along the normal; it moves points by a few millimetres at most (up to ~9 mm on the
+# brow ridge). (iterations, sharpness at which softening starts, where it is full)
+HEAD_SOFTEN = (160, 0.008, 0.035)
 HEAD_C = (-0.006, 0.010)
 HEAD_SH = 8
 HEAD_SMOOTH = 0.3
@@ -312,6 +317,27 @@ def head_surface(hs, e):
     """Points of the fitted head surface in the unit directions e (seen from its centre)."""
     B = sh_basis(np.stack([e[:, 0], e[:, 2], e[:, 1]], axis=1), HEAD_SH)[0]
     return hs['c'] + e * (B @ hs['coef'])[:, None]
+
+
+def soften_head(V, topo, wh, log=print):
+    """Take the sharp bits off the head and keep everything else: sharpness is how far a point
+    sticks out of the plane of its neighbours, relative to its edge length. Only the head (by
+    skin weight) and only sharp places are smoothed, along the normal, so the head and face keep
+    their proportions and nothing slides."""
+    it, k0, k1 = HEAD_SOFTEN
+    n = topo.normals(V)
+    lap = topo.mean_nb(V) - V
+    edge = np.linalg.norm(V[topo.nb_safe] - V[:, None, :], axis=2)
+    edge = (edge * topo.nb_mask).sum(axis=1) / np.maximum(topo.deg, 1)
+    sharp = np.abs(np.einsum('ij,ij->i', lap, n)) / np.maximum(edge, 1e-6)
+    w = smoothstep(k0, k1, sharp) * smoothstep(0.35, 0.75, wh)
+    for _ in range(3):                     # spread a little, so the softened patch has no edge
+        w = np.maximum(w, 0.6 * topo.mean_nb(w))
+    w *= smoothstep(0.35, 0.75, wh)
+    V2 = taubin_normal(V, topo, it, 0.5, -0.53, weight=w)
+    d = np.linalg.norm(V2 - V, axis=1)
+    log(f'  head softened: {int((w > 0.05).sum())} points, moved up to {d.max() * 1000:.2f} mm (mean {d[w > 0.05].mean() * 1000 if (w > 0.05).any() else 0:.2f})')
+    return V2
 
 
 def head_keep(R, W):
@@ -675,6 +701,8 @@ def build_rest(root, log=print):
         V = fair(V, topo, free)
         V = fair(V, topo, free)
     head_sh = None
+    if not ROUND_HEAD and HEAD_SOFTEN[0] > 0:
+        V = soften_head(V, topo, wh, log=log)
     if ROUND_HEAD:
         V, hc, hcoef = round_head(V, topo, wh, E0, ear_c[1], ear_c[-1], log=log)
         head_sh = dict(c=hc, coef=hcoef)

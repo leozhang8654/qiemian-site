@@ -2,7 +2,7 @@
 // 房间里的人 → 夜里的城市 → 城市还原成数据 → 数据重组成同一个人 → 切开。
 import { SECTIONS } from './sections.js';
 import { tune, tuneReady, TUNE_DEFAULTS } from './tune.js';
-import { applyLayout } from './layout.js';
+import { applyLayout, copy, writeText } from './layout.js';
 import { CHAPTERS, clamp01, scrollOf, storyOf, SCROLL_LEN } from './stage/timeline.js';
 
 const $ = (id) => document.getElementById(id);
@@ -67,7 +67,14 @@ for (const type of ['wheel','touchstart']) addEventListener(type, () => {
 
 // ---------- 界面 ----------
 const chaptersEl = $('chapters');
-chaptersEl.innerHTML = CHAPTERS.map((c, i) => `<button type="button" data-i="${i}" aria-label="第 ${i + 1} 章：${c.name}"><span>${c.name}</span>${c.no}</button>`).join('');
+// 程序填进去的文字（章节、切片编号、索引）：每段都带 data-copy，Direct 的 Text 工具改写后存在 tune.copy，这里重画
+const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+const fill = (root) => root.querySelectorAll('[data-copy]').forEach((el) => { const v = copy(el.dataset.copy, el.dataset.orig ?? (el.dataset.orig = el.textContent)); if (el.textContent !== v) writeText(el, v); });
+function drawChapters() {
+  chaptersEl.innerHTML = CHAPTERS.map((c, i) => `<button type="button" data-i="${i}" aria-label="第 ${i + 1} 章：${esc(copy(`chapter.${c.id}.name`, c.name))}"><span data-copy="chapter.${c.id}.name">${esc(c.name)}</span><b data-copy="chapter.${c.id}.no">${c.no}</b></button>`).join('');
+  fill(chaptersEl); if (chapterNow >= 0) chaptersEl.children[chapterNow]?.setAttribute('aria-current', 'true');
+}
+drawChapters();
 chaptersEl.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) goT(CHAPTERS[+b.dataset.i].at); });
 const chips = $('chips');
 chips.innerHTML = STAGES.map(([n, t]) => `<button type="button" class="chip" data-t="${t}">${n}</button>`).join('');
@@ -91,19 +98,25 @@ function showUI({ t, chapter }) {
   if (chapter === chapterNow) return;
   const first = chapterNow < 0; chapterNow = chapter;
   chaptersEl.querySelectorAll('button').forEach((b, i) => (i === chapter ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current')));
-  const c = CHAPTERS[chapter], write = () => { $('capNo').textContent = c.no; $('capName').textContent = c.name; $('capLine').textContent = c.line; caption.classList.remove('is-out'); applyLayout(); };
+  const c = CHAPTERS[chapter], write = () => { drawCaption(c); caption.classList.remove('is-out'); applyLayout(); };
   clearTimeout(capTimer);
   if (first || reduce) write(); else { caption.classList.add('is-out'); capTimer = setTimeout(write, 420); }
 }
 
+function drawCaption(c) {
+  for (const [id, key, v] of [['capNo', 'no', c.no], ['capName', 'name', c.name], ['capLine', 'line', c.line]]) {
+    const el = $(id); el.dataset.copy = `chapter.${c.id}.${key}`; writeText(el, copy(el.dataset.copy, v));
+  }
+}
 // 切片的编号：真的按钮，键盘也能选
 let labelEls = [];
 // ids：还在的切片（场景里的序号）。编号按它们的先后从 01 数起；去掉的片没有编号
 let labelIds = '';
 function makeLabels(ids) {
   const n = ids.length; labelIds = ids.join();
-  $('sliceOf').textContent = String(n).padStart(2, '0');
-  labels.innerHTML = ids.map((s, k) => `<button type="button" data-i="${s}" aria-label="切面 ${k + 1}，共 ${n} 片">${String(k + 1).padStart(2, '0')}</button>`).join('');
+  { const el = $('sliceOf'); el.dataset.copy = 'slice.count'; writeText(el, copy('slice.count', String(n).padStart(2, '0'))); }
+  labels.innerHTML = ids.map((s, k) => `<button type="button" data-i="${s}" aria-label="切面 ${k + 1}，共 ${n} 片" data-copy="slice.${k + 1}">${String(k + 1).padStart(2, '0')}</button>`).join('');
+  fill(labels);
   labelEls = [...labels.children];
 }
 labels.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && P) P.focus(P.focused === +b.dataset.i ? -1 : +b.dataset.i); });
@@ -116,13 +129,19 @@ function onSlices({ show, pos, hover, focus, ids }) {
 function onSelect(i) {
   labelEls.forEach((b,k) => b.setAttribute('aria-pressed',String(i === k)));
   focusNow = i; sliceNote.classList.toggle('is-on', i >= 0); end.classList.toggle('is-on', i < 0 && cur > 0.985);
-  if (i >= 0) $('sliceNo').textContent = String(i + 1).padStart(2, '0');
+  if (i >= 0) { const k = (P?.giant.shown || []).indexOf(i) + 1 || i + 1, el = $('sliceNo'); el.dataset.copy = `slice.${k}`; writeText(el, copy(el.dataset.copy, String(k).padStart(2, '0'))); }
 }
 $('slice-back').addEventListener('click', () => P && P.focus(-1));
 
 // 索引：现有的七个题目
 const index = $('index');
-$('index-list').innerHTML = SECTIONS.map((s) => `<li><span class="no">${s.no}</span><span class="name">${s.name}<em>${s.topic}</em></span><span class="sub">${s.sub}</span></li>`).join('');
+function drawIndex() {
+  $('index-list').innerHTML = SECTIONS.map((s) => `<li><span class="no" data-copy="section.${s.id}.no">${esc(s.no)}</span><span class="name"><span data-copy="section.${s.id}.name">${esc(s.name)}</span><em data-copy="section.${s.id}.topic">${esc(s.topic)}</em></span><span class="sub" data-copy="section.${s.id}.sub">${esc(s.sub)}</span></li>`).join('');
+  fill($('index-list'));
+}
+drawIndex();
+// Text 工具改了程序填的文字：重画
+addEventListener('qiemian:copy', () => { drawChapters(); drawIndex(); if (chapterNow >= 0) drawCaption(CHAPTERS[chapterNow]); fill(labels); fill($('slice-note')); });
 for (const id of ['open-index', 'open-index-2']) $(id).addEventListener('click', () => index.showModal());
 $('close-index').addEventListener('click', () => index.close());
 index.addEventListener('click', (e) => { if (e.target === index) index.close(); });

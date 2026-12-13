@@ -20,7 +20,7 @@ export function mountTextEditor({ tune, save, toast }) {
   function wordsAt(x, y) {
     for (const node of document.elementsFromPoint(x, y)) {
       if (node.closest(DIRECT_UI)) return null;
-      if (node.tagName === 'CANVAS' || !node.closest('main')) continue;
+      if (node.tagName === 'CANVAS' || !node.closest('main, dialog')) continue;   // 页面和索引里的所有文字
       let target = INLINE.has(node.tagName) ? node.parentElement : node;
       target = target.closest(WORDS);
       if (!target || !target.textContent.trim() || target.querySelector('h1, h2, h3, p, li, ul, ol')) continue;
@@ -29,8 +29,10 @@ export function mountTextEditor({ tune, save, toast }) {
     }
     return null;
   }
-  // 由代码填进去的文字（切片名字、说明面板），或里面还套着别的元素的，只能改样式
-  const fixed = (node) => !!node.closest('[data-f], .labels, .slice-note__no, #chips, #chapters') || [...node.children].some((c) => !INLINE.has(c.tagName));
+  // 程序填进去的文字带 data-copy：改写存进 tune.copy（main.js 重画时用它），样式照常存 tune.text。
+  // 只有 Direct 自己的阶段按钮，和里面还套着别的文字块的容器，不能改写
+  const copyKey = (node) => node.closest('[data-copy]')?.dataset.copy || null;
+  const fixed = (node) => !!node.closest('#chips') || (!copyKey(node) && [...node.children].some((c) => !INLINE.has(c.tagName)));
   function outline(node) {
     frame.hidden = !node; if (!node) return;
     const r = node.getBoundingClientRect();
@@ -53,14 +55,19 @@ export function mountTextEditor({ tune, save, toast }) {
     const selector = selectorFor(node), v = tune.text[selector] || {}, locked = fixed(node);
     const set = (key, value) => { const e = entry(); if (value === '' || value == null) delete e[key]; else e[key] = value; tidy(selector); commit(); };
     box.replaceChildren();
-    const words = el('textarea'); words.rows = 3; words.value = v.text ?? readText(node); words.disabled = locked;
-    words.addEventListener('input', () => set('text', words.value));
+    const key = copyKey(node);
+    const words = el('textarea'); words.rows = 3; words.value = key ? (tune.copy?.[key] ?? readText(node)) : (v.text ?? readText(node)); words.disabled = locked;
+    words.addEventListener('input', () => {
+      if (!key) return set('text', words.value);
+      tune.copy ||= {}; if (words.value.trim()) tune.copy[key] = words.value; else delete tune.copy[key];
+      dispatchEvent(new Event('qiemian:copy')); commit();
+    });
     const size = el('input'); size.type = 'range'; size.min = 0.5; size.max = 2.5; size.step = 0.01; size.value = v.size ?? 1;
     const sizeOut = el('output', null, Math.round((v.size ?? 1) * 100) + '%');
     size.addEventListener('input', () => { sizeOut.textContent = Math.round(size.value * 100) + '%'; set('size', Number(size.value) === 1 ? null : round(Number(size.value))); });
     const sizeRow = el('span', 'direct-textbox__size'); sizeRow.append(size, sizeOut);
     const reset = el('button', null, '恢复原样'); reset.type = 'button';
-    reset.addEventListener('click', () => { delete tune.text[selector]; delete tune.layout[selector]; commit(); open(node); toast('恢复原样'); });
+    reset.addEventListener('click', () => { delete tune.text[selector]; delete tune.layout[selector]; if (key) { delete tune.copy?.[key]; dispatchEvent(new Event('qiemian:copy')); } commit(); open(node); toast('恢复原样'); });
     const done = el('button', 'is-primary', '完成'); done.type = 'button'; done.addEventListener('click', close);
     const place = el('button', null, '位置复位'); place.type = 'button'; place.hidden = !tune.layout[selector];
     place.addEventListener('click', () => { delete tune.layout[selector]; commit(); open(node); toast('回到原来的位置'); });
@@ -118,6 +125,6 @@ export function mountTextEditor({ tune, save, toast }) {
   return {
     set(value) { on = value; document.body.classList.toggle('direct-texting', on); if (!on) { hover = press = null; close(); outline(null); } },
     refresh() { if (picked && !box.hidden) open(picked); else outline(picked || hover); },
-    resetAll() { for (const selector of Object.keys(tune.text)) delete tune.text[selector]; close(); commit(); },
+    resetAll() { for (const selector of Object.keys(tune.text)) delete tune.text[selector]; for (const k of Object.keys(tune.copy || {})) delete tune.copy[k]; dispatchEvent(new Event('qiemian:copy')); close(); commit(); },
   };
 }

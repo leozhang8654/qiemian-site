@@ -296,7 +296,7 @@ export function mount(api) {
   addEventListener('focus', () => loadNotes().catch(() => {}));
 
   /* ---------- 撤销（移动、改文字、复位） ---------- */
-  const shape = () => JSON.stringify({ layout: tune.layout, text: tune.text });
+  const shape = () => JSON.stringify({ layout: tune.layout, text: tune.text, copy: tune.copy || {} });
   const past = []; let present = shape();
   let camUndo = null, camAt = 0;
   // 镜头的撤销（备注 1：“一次只能撤回一小点”）。连着做的调整——滚轮一格一格推拉、拖一下再拖一下、
@@ -318,8 +318,9 @@ export function mount(api) {
     if (!back) return toast('没有可以撤销的');
     if (typeof back === 'function') { back(); setTimeout(() => toast('已撤销'), 400); return; }
     const was = JSON.parse(back);
-    for (const key of ['layout', 'text']) { for (const k of Object.keys(tune[key])) delete tune[key][k]; Object.assign(tune[key], was[key]); }
-    present = back; applyLayout(); saveTune(); toast('已撤销');
+    tune.copy ||= {};
+    for (const key of ['layout', 'text', 'copy']) { for (const k of Object.keys(tune[key])) delete tune[key][k]; Object.assign(tune[key], was[key] || {}); }
+    present = back; applyLayout(); dispatchEvent(new Event('qiemian:copy')); saveTune(); toast('已撤销');
     requestAnimationFrame(() => { mover.refresh(); texter.refresh(); });
   }
   addEventListener('keydown', (e) => {

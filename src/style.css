@@ -58,6 +58,8 @@ body.is-directing .chips{display:flex}
 /* 章节导航：右侧一列刻度 */
 .chapters{position:absolute;z-index:6;right:var(--pad);top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:flex-end;gap:2px}
 .chapters button{display:flex;align-items:center;justify-content:flex-end;gap:.9em;min-height:44px;min-width:44px;font:400 var(--t-xs)/1 var(--mono);letter-spacing:.2em;color:var(--mut);transition:color var(--d) var(--ease)}
+.chapters button b{font-weight:inherit}
+.index__list .name > span{font:inherit;letter-spacing:inherit}
 .chapters button span{font-family:var(--sans);letter-spacing:.4em;opacity:0;transform:translateX(6px);transition:opacity var(--d) var(--ease),transform var(--d) var(--ease)}
 .chapters button::after{content:"";width:14px;height:1px;background:currentColor;transition:width var(--d) var(--ease)}
 .chapters button:hover,.chapters button:focus-visible,.chapters button[aria-current="true"]{color:var(--ink)}

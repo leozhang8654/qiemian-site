@@ -72,9 +72,9 @@ def build():
     log(f'  head on its surface: {int((share > 0).sum())} points, moved up to {np.abs(Ph - P1)[share > 0].max(initial=0) * 1000:.2f} mm')
     P1 = P1 + share[:, None] * (Ph - P1)
     X1 = X1 + share[:, None] * (Xh - X1)
-    # the head is left out of the body-wide smoothing either way: rounded, it already lies on its surface;
-    # not rounded (the default), it keeps the face it had
-    P1 = fig2_pose.calm_subdivided(P1, sd.faces, W1, R['names'], keep=np.maximum(share, fig2_base.head_keep(R, W1)))
+    # a rounded head already lies on its surface and is left out; the default head (its own face, its
+    # sharp places softened in fig2_base.soften_head) is calmed with the body
+    P1 = fig2_pose.calm_subdivided(P1, sd.faces, W1, R['names'], keep=share)
     V, N, faces, is_joint = fig2_layout.carve(X1, P1, sd.faces, W1, R['names'], body.rig, R['landmarks'], log=log,
                                               normals=(Nh @ D[hb].T, share))
     log('chair')

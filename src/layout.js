@@ -3,6 +3,9 @@
 // 正式网站也用这个文件。
 import { tune } from './tune.js';
 
+// 程序填进去的文字：有改写就用改写，没有就用原文。正式网站也用
+export const copy = (key, fallback) => tune.copy?.[key] ?? fallback;
+
 export const FONTS = { sans: '"Noto Sans SC",system-ui,sans-serif', serif: '"Noto Serif SC",serif', mono: 'ui-monospace,Menlo,monospace' };
 let sheet;
 const original = new Map(); // 选择器 → 元素和它改写前的内容

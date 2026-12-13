@@ -1,0 +1,440 @@
+// 人物：同一份几何用三次。
+//   1 房间里的人偶（陶瓷壳、石墨关节、椅子），真实材质；
+//   2 城市重组出来的那个巨大的人：同一份网格放大 K 倍，换成「由建筑构成」的虚拟材质；
+//   3 切片：把它沿左右方向切成 N 片，每个切口是一张建筑剖面。
+// 模型：public/models/figure.glb（tools/blender/build_figure2.py 生成），每个部件都是封闭的网格；
+// 顶点色 COLOR_0 是烘好的环境遮蔽（fig2_ao.py），读进来叫 aAO：肢体叠着肢体、身体压着坐垫、壳与壳之间的缝，暗都在这里。
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLSL_NOISE } from './citymat.js';
+
+export const KIND = { body: 0, joint: 1, chair_frame: 2, chair_shell: 3, chair_leather: 4 };
+const KINDS = 5;
+
+// 读入模型，按材质合并成一份几何：position、normal、aKind、aAO，按种类分组（房间里用材质数组）
+export async function loadFigure(url, onProgress = () => {}) {
+  let gltf;
+  try { gltf = await new GLTFLoader().loadAsync(url, (e) => { if (e.total) onProgress(e.loaded / e.total); }); }
+  catch (err) { console.warn('figure.glb 没能读入，先用占位的体块：', err); gltf = { scene: standIn() }; }
+  const byKind = Array.from({ length: KINDS }, () => []);
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const kindOf = (m) => KIND[m?.name] ?? (o.name.startsWith('chair') ? KIND.chair_shell : o.name.startsWith('joint') ? KIND.joint : KIND.body);
+    const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const pos = g.attributes.position, nor = g.attributes.normal, ao = g.attributes.color || null, idx = g.index;
+    const groups = g.groups.length ? g.groups : [{ start: 0, count: idx ? idx.count : pos.count, materialIndex: 0 }];
+    for (const gr of groups) byKind[kindOf(mats[gr.materialIndex] || mats[0])].push({ pos, nor, ao, idx, start: gr.start, count: gr.count });
+  });
+  let vc = 0, ic = 0;
+  for (const list of byKind) for (const p of list) { vc += p.pos.count; ic += p.count; }
+  const P = new Float32Array(vc * 3), N = new Float32Array(vc * 3), Kd = new Float32Array(vc), A = new Float32Array(vc).fill(1), I = new Uint32Array(ic);
+  const geo = new THREE.BufferGeometry(); let v0 = 0, i0 = 0;
+  const boxFig = new THREE.Box3(), boxAll = new THREE.Box3(), tmp = new THREE.Vector3();
+  byKind.forEach((list, k) => {
+    const gStart = i0;
+    for (const p of list) {
+      for (let i = 0; i < p.pos.count; i++) {
+        tmp.fromBufferAttribute(p.pos, i); P[(v0 + i) * 3] = tmp.x; P[(v0 + i) * 3 + 1] = tmp.y; P[(v0 + i) * 3 + 2] = tmp.z;
+        boxAll.expandByPoint(tmp); if (k < 2) boxFig.expandByPoint(tmp);
+        tmp.fromBufferAttribute(p.nor, i).normalize(); N[(v0 + i) * 3] = tmp.x; N[(v0 + i) * 3 + 1] = tmp.y; N[(v0 + i) * 3 + 2] = tmp.z;
+        Kd[v0 + i] = k; if (p.ao) A[v0 + i] = p.ao.getX(i);
+      }
+      for (let i = 0; i < p.count; i++) I[i0 + i] = v0 + (p.idx ? p.idx.getX(p.start + i) : p.start + i);
+      v0 += p.pos.count; i0 += p.count;
+    }
+    geo.addGroup(gStart, i0 - gStart, k);
+  });
+  geo.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  geo.setAttribute('aKind', new THREE.BufferAttribute(Kd, 1));
+  geo.setAttribute('aAO', new THREE.BufferAttribute(A, 1));
+  geo.setIndex(new THREE.BufferAttribute(I, 1));
+  geo.computeBoundingSphere(); geo.boundingBox = boxAll.clone();
+  return { geo, boxFig, boxAll, tris: ic / 3 };
+}
+
+// 模型读不到时的占位体块（只为了场景还能跑，正式画面不该出现）
+function standIn() {
+  const g = new THREE.Group(), m = (name) => Object.assign(new THREE.MeshBasicMaterial(), { name });
+  const put = (geo, mat, x, y, z, rx = 0) => { const o = new THREE.Mesh(geo, m(mat)); o.position.set(x, y, z); o.rotation.x = rx; g.add(o); };
+  put(new THREE.SphereGeometry(0.105, 32, 24), 'body', 0, 1.2, 0.32);
+  put(new THREE.CapsuleGeometry(0.15, 0.36, 8, 24), 'body', 0, 0.86, 0.1, 0.45);
+  for (const s of [-1, 1]) {
+    put(new THREE.CapsuleGeometry(0.075, 0.34, 8, 20), 'body', s * 0.11, 0.52, 0.2, Math.PI / 2);
+    put(new THREE.CapsuleGeometry(0.055, 0.36, 8, 20), 'body', s * 0.12, 0.25, 0.42);
+    put(new THREE.CapsuleGeometry(0.045, 0.24, 8, 20), 'body', s * 0.2, 0.82, 0.26, 1.0);
+    put(new THREE.SphereGeometry(0.05, 20, 14), 'joint', s * 0.12, 0.5, 0.42);
+  }
+  put(new THREE.BoxGeometry(0.56, 0.09, 0.56), 'chair_leather', 0, 0.4, 0);
+  put(new THREE.BoxGeometry(0.56, 0.5, 0.07), 'chair_shell', 0, 0.68, -0.3, -0.2);
+  for (const s of [-1, 1]) put(new THREE.BoxGeometry(0.03, 0.36, 0.5), 'chair_frame', s * 0.27, 0.18, 0);
+  return g;
+}
+
+// ---------- 1 房间里的人偶 ----------
+// 烘好的遮蔽接进标准材质：间接光（环境反射、天光）压得重，直射光只压一半——主光自己有投影，
+// 但投影贴图分辨不出两毫米宽的缝和指缝，这一半是替它补的。
+const figU = { uAOk: { value: 1 } };   // 遮蔽的强度（Direct：人偶 · 接触阴影）
+function withAO(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uAOk = figU.uAOk;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aAO; varying float vAO;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAO = aAO;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAO; uniform float uAOk;').replace('#include <aomap_fragment>', `#include <aomap_fragment>
+      { float ao = clamp(1. - (1. - clamp(vAO, 0., 1.))*uAOk, 0., 1.), aoI = ao*ao, aoD = mix(1., ao, .5);
+        reflectedLight.indirectDiffuse *= aoI; reflectedLight.indirectSpecular *= mix(aoI, 1., .2);
+        reflectedLight.directDiffuse *= aoD; reflectedLight.directSpecular *= aoD;
+        #ifdef USE_CLEARCOAT
+          clearcoatSpecularIndirect *= mix(aoI, 1., .2); clearcoatSpecularDirect *= aoD;
+        #endif
+      }`);
+  };
+  return mat;
+}
+export function makeRoomFigure(fig) {
+  // 负责人要的是虚幻引擎默认人偶那种质感：白色亮面的硬壳，下面一层深色的机械关节
+  // 壳是上了釉的陶瓷感复合材料：底层缎面，上面一层薄而亮的清漆，映得出灯罩、灯带和窗框；下面的内层是哑光的深色弹性体。
+  // 颜色不取纯白：留出余量，头顶和肩上的高光才不会糊成一片
+  const body = new THREE.MeshPhysicalMaterial({ color: '#d9d8d5', roughness: 0.3, metalness: 0, clearcoat: 0.8, clearcoatRoughness: 0.05 });
+  const joint = new THREE.MeshPhysicalMaterial({ color: '#2d2f32', roughness: 0.52, metalness: 0.3, sheen: 0.15, sheenRoughness: 0.5, sheenColor: '#8a9296' });
+  const frame = new THREE.MeshStandardMaterial({ color: '#8d9093', roughness: 0.26, metalness: 1 });
+  const shell = new THREE.MeshStandardMaterial({ color: '#1d140f', roughness: 0.5, metalness: 0 });
+  const leather = new THREE.MeshPhysicalMaterial({ color: '#3b1014', roughness: 0.52, metalness: 0, sheen: 0.5, sheenRoughness: 0.5, sheenColor: '#a84a44' });
+  [body, joint, frame, shell, leather].forEach(withAO);
+  const mesh = new THREE.Mesh(fig.geo, [body, joint, frame, shell, leather]);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  return { mesh, mats: { body, joint, frame, shell, leather }, u: figU };
+}
+
+// 在表面按面积均匀采样 n 个点（点云的目的地）。返回局部坐标和法线
+export function sampleSurface(fig, n, rnd) {
+  const pos = fig.geo.attributes.position, nor = fig.geo.attributes.normal, idx = fig.geo.index, tc = idx.count / 3;
+  const cum = new Float32Array(tc), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(); let total = 0;
+  for (let t = 0; t < tc; t++) {
+    a.fromBufferAttribute(pos, idx.getX(t * 3)); b.fromBufferAttribute(pos, idx.getX(t * 3 + 1)); c.fromBufferAttribute(pos, idx.getX(t * 3 + 2));
+    total += b.sub(a).cross(c.sub(a)).length() * 0.5; cum[t] = total;
+  }
+  const P = new Float32Array(n * 3), Nn = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const r = rnd() * total; let lo = 0, hi = tc - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < r) lo = m + 1; else hi = m; }
+    const i0 = idx.getX(lo * 3), i1 = idx.getX(lo * 3 + 1), i2 = idx.getX(lo * 3 + 2);
+    let u = rnd(), v = rnd(); if (u + v > 1) { u = 1 - u; v = 1 - v; } const w = 1 - u - v;
+    for (let k = 0; k < 3; k++) {
+      P[i * 3 + k] = pos.array[i0 * 3 + k] * w + pos.array[i1 * 3 + k] * u + pos.array[i2 * 3 + k] * v;
+      Nn[i * 3 + k] = nor.array[i0 * 3 + k] * w + nor.array[i1 * 3 + k] * u + nor.array[i2 * 3 + k] * v;
+    }
+  }
+  return { P, N: Nn };
+}
+
+// ---------- 2、3 巨人和切片 ----------
+const VIRT_VS = /* glsl */ `
+  attribute float aKind, aAO; varying vec3 vL; varying vec3 vW; varying vec3 vN; varying float vK, vA;
+  void main(){ vL = position; vK = aKind; vA = aAO; vec4 w = modelMatrix*vec4(position, 1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal);
+    gl_Position = projectionMatrix*viewMatrix*w; }`;
+// 表面：还是那个人偶——浅色的壳、深色的关节——只是现在有六百米高，壳上是世界坐标里的一套三维网格
+// （每 4.2 米一层楼、每 3.6 米一开间，刻成细缝）和零星亮着的房间。也就是说，这个人是一座建筑。
+const VIRT_FS = /* glsl */ `
+  uniform vec2 uClip; uniform float uReveal, uTime, uOp, uHover, uDim; uniform vec3 uKey;
+  uniform float uKeyK, uGrooveK, uLitK, uRimK, uAOg, uLineK;   // Direct：巨人的那一组
+  #if NB > 0
+  uniform float uBX[NB], uBY[NB], uBA[NB];   // 每块玻璃：在哪一刀（局部 x）、下沿落到多高、有多实
+  #endif
+  varying vec3 vL; varying vec3 vW; varying vec3 vN; varying float vK, vA;
+  ${GLSL_NOISE}
+  // 一条细线在一个像素里占多少：近看是清楚的细缝，远到比像素还细时自然淡成一点点均匀的暗，不会变成一片点阵
+  float gline(float c, float hw){ float w = max(fwidth(c), 1e-5), d = abs(fract(c + .5) - .5); return clamp((min(d + .5*w, hw) - max(d - .5*w, -hw))/w, 0., 1.); }
+  void main(){
+    if (vL.x < uClip.x || vL.x > uClip.y) discard;
+    if (vW.y > uReveal) discard;
+    if (uOp < 1. && bayer4(gl_FragCoord.xy) > uOp) discard;
+    vec3 N = normalize(vN); bool back = !gl_FrontFacing; if (back) N = -N;
+    vec3 V = normalize(cameraPosition - vW);
+    bool chair = vK > 1.5, joint = vK > .5 && vK < 1.5;
+    vec3 base = joint ? vec3(.018,.022,.024) : vK < .5 ? vec3(.5,.54,.52) : vK < 2.5 ? vec3(.2,.22,.22) : vK < 3.5 ? vec3(.055,.062,.06) : vec3(.12,.09,.085);
+    float key = max(dot(N, uKey), 0.), fill = N.y*.5 + .5;
+    // 一盏主光把体块雕出来：亮面是浅色的壳，暗面沉进夜里
+    // 巨人没有投影，烘好的遮蔽替它把肢体之间、身体和椅子之间压暗：这样六百米高的体块才有分量
+    float ao = clamp(1. - (1. - clamp(vA, 0., 1.))*uAOg, 0., 1.);
+    vec3 col = base*(vec3(.03,.045,.046)*(.3 + .7*fill)*ao + vec3(.5,.56,.54)*uKeyK*pow(key, 1.4)*mix(.18, 1., ao*ao));
+    // 建筑的痕迹：楼层线、开间线、亮着的房间
+    vec3 q = vW/vec3(3.6, 4.2, 3.6);
+    float fl = gline(q.y, .035), bx = max(gline(q.x, .022), gline(q.z, .022));
+    float big = max(gline(q.y/6., .012), max(gline(q.x/6., .009), gline(q.z/6., .009)));
+    vec3 jade = vec3(.5,.92,.76);
+    float groove = max(max(fl*.75, bx*.45), big);
+    col *= max(0., 1. - .62*groove*uGrooveK*(joint ? .2 : 1.));
+    col += jade*big*.018*uGrooveK;
+    vec3 cell = floor(q); float hsh = h11(dot(cell, vec3(1.,57.,113.)));
+    float far = smoothstep(.25, .8, max(fwidth(q.y), max(fwidth(q.x), fwidth(q.z))));
+    float litP = (chair ? .02 : .055)*uLitK;
+    float lit = step(1. - litP, hsh)*(.75 + .25*sin(uTime*(.3 + hsh*2.) + hsh*40.));
+    vec3 wc = mix(vec3(1.,.8,.55), vec3(.7,.95,.9), step(.4, h11(hsh*91.)));
+    col += mix(wc*lit, wc*litP, far)*1.1*(joint ? 0. : 1.);
+    // 轮廓光
+    float fr = pow(1. - max(dot(N, V), 0.), 3.4);
+    col += jade*fr*(joint ? .1 : .2)*uRimK;
+    // 正在成形的那一圈
+    col += vec3(.8,1.,.92)*exp(-max(uReveal - vW.y, 0.)/6.)*.55;
+    // 玻璃穿过身体的地方：沿着相交的那一圈亮一道细线，刀口（玻璃的下沿）正切到的地方最亮
+    #if NB > 0
+    for (int k = 0; k < NB; k++) {
+      if (uBA[k] < .003) continue;
+      float d = abs(vL.x - uBX[k]), w = max(fwidth(vL.x)*1.3, .0012);
+      float on = (1. - smoothstep(w*.45, w, d))*step(uBY[k], vL.y);
+      float edge = exp(-max(vL.y - uBY[k], 0.)/.014);
+      col += vec3(.6,1.,.86)*on*uBA[k]*(.45 + 2.6*edge)*uLineK;
+    }
+    #endif
+    if (back) col = vec3(.004,.007,.006);
+    col *= 1. + .6*uHover; col *= uDim;
+    gl_FragColor = vec4(col, 1.);
+  }`;
+
+// 切口：一张建筑剖面。楼板、柱网、亮着的房间，外圈一道剖切线
+const CAP_VS = /* glsl */ `varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix*vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`;
+const CAP_FS = /* glsl */ `
+  uniform sampler2D uMask; uniform float uTime, uShow, uHover, uDim, uSeed, uTexel; uniform vec2 uSize;
+  varying vec2 vUv; varying vec3 vW;
+  ${GLSL_NOISE}
+  float ln(float c, float hw){ float w = max(fwidth(c), 1e-5), d = abs(fract(c + .5) - .5); return clamp((min(d + .5*w, hw) - max(d - .5*w, -hw))/w, 0., 1.); }
+  void main(){
+    vec4 m = texture2D(uMask, vUv); float body = m.r, chair = m.g, ins = max(body, chair);
+    if (ins < .5 || uShow < .002) discard;
+    // 外轮廓（剖切线）：掩膜的边
+    float o = uTexel*1.6;
+    float mn = min(min(max(texture2D(uMask, vUv + vec2(o, 0.)).r, texture2D(uMask, vUv + vec2(o, 0.)).g), max(texture2D(uMask, vUv - vec2(o, 0.)).r, texture2D(uMask, vUv - vec2(o, 0.)).g)),
+                   min(max(texture2D(uMask, vUv + vec2(0., o)).r, texture2D(uMask, vUv + vec2(0., o)).g), max(texture2D(uMask, vUv - vec2(0., o)).r, texture2D(uMask, vUv - vec2(0., o)).g)));
+    float edge = 1. - smoothstep(.2, .8, mn);
+    vec2 p = (vUv - .5)*uSize;                   // 切口平面上的米
+    vec2 q = vec2(p.x/3.6, vW.y/4.2), cell = floor(q), cf = fract(q);
+    float far = smoothstep(.2, .7, max(fwidth(q.x), fwidth(q.y)));
+    vec3 jade = vec3(.5,.92,.76);
+    vec3 col = vec3(.008,.014,.013);
+    float isBody = step(.5, body);
+    // 楼板和柱网
+    float slab = ln(q.y, .06), col3 = ln(q.x/3., .02), wall = ln(q.x, .025);
+    col += jade*(slab*.3 + col3*.26 + wall*.045)*mix(.45, 1., isBody);
+    // 核心筒：几道竖向的暗带
+    float core = smoothstep(.62, .7, vn2(vec2(floor(q.x/5.)*3.1 + uSeed*7., 1.3)));
+    col *= 1. - .55*core*isBody;
+    // 亮着的房间
+    float hsh = h21(cell + uSeed*31.), litP = mix(.03, .085, isBody)*(1. - .7*core);
+    float room = smoothstep(.1, .16, cf.x)*smoothstep(.1, .16, 1. - cf.x)*smoothstep(.12, .2, cf.y)*smoothstep(.06, .12, 1. - cf.y);
+    float lit = step(1. - litP, hsh)*(.8 + .2*sin(uTime*(.25 + hsh*1.5) + hsh*50.));
+    vec3 wc = mix(vec3(1.,.7,.4), mix(vec3(.82,.95,1.), vec3(.5,1.,.8), step(.6, h11(hsh*17.))), step(.68, h11(hsh*91.)));
+    col += mix(wc*lit*room*(.5 + .5*cf.y), wc*litP*.55, far)*1.7;
+    // 椅子的剖面：斜线填充
+    float hatch = ln((p.x + p.y)/5., .1);
+    col = mix(col, vec3(.01,.016,.015) + jade*hatch*.16, (1. - isBody));
+    col += vec3(.85,1.,.94)*edge*.8;
+    col *= (.55 + .45*uShow)*(1. + .45*uHover)*uDim;
+    gl_FragColor = vec4(col*uShow, 1.);
+  }`;
+
+export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
+  const group = new THREE.Group(); group.scale.setScalar(K);
+  const box = fig.boxAll, x0 = box.min.x - 0.002, x1 = box.max.x + 0.002, sw = (x1 - x0) / slices;
+  const cuts = Array.from({ length: slices + 1 }, (_, i) => x0 + i * sw);
+  const cy = (box.min.y + box.max.y) / 2, cz = (box.min.z + box.max.z) / 2;
+  const half = Math.max(box.max.y - box.min.y, box.max.z - box.min.z) / 2 * 1.04; // 切口贴图覆盖的正方形（局部米）
+
+  // --- 每片只画和它相交的三角形 ---
+  const pos = fig.geo.attributes.position, idx = fig.geo.index, lists = Array.from({ length: slices }, () => []);
+  for (let t = 0; t < idx.count; t += 3) {
+    const a = idx.getX(t), b = idx.getX(t + 1), c = idx.getX(t + 2), xa = pos.getX(a), xb = pos.getX(b), xc = pos.getX(c);
+    const lo = Math.max(0, Math.floor((Math.min(xa, xb, xc) - x0) / sw)), hi = Math.min(slices - 1, Math.floor((Math.max(xa, xb, xc) - x0) / sw));
+    for (let s = lo; s <= hi; s++) lists[s].push(a, b, c);
+  }
+
+  // --- 切口的实心区域：绕数法。从切口往里看，背面比正面多的地方就在实体里面 ---
+  const S = 1024, rt = new THREE.WebGLRenderTarget(S, S, { depthBuffer: false });
+  const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.01, 10);
+  const windMat = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation,
+    uniforms: { uCut: { value: 0 }, uChair: { value: 0 } },
+    vertexShader: 'attribute float aKind; varying float vX; varying float vK; void main(){ vX = position.x; vK = aKind; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }',
+    fragmentShader: 'uniform float uCut, uChair; varying float vX; varying float vK; void main(){ if (vX > uCut) discard; if ((vK > 1.5) != (uChair > .5)) discard; gl_FragColor = gl_FrontFacing ? vec4(0., 1./255., 0., 0.) : vec4(1./255., 0., 0., 0.); }',
+  });
+  const windScene = new THREE.Scene(); const windMesh = new THREE.Mesh(fig.geo, windMat); windMesh.frustumCulled = false; windScene.add(windMesh);
+  const buf = new Uint8Array(S * S * 4);
+  function maskAt(x) {
+    cam.position.set(x + 5, cy, cz); cam.lookAt(x, cy, cz); cam.updateMatrixWorld();
+    const data = new Uint8Array(S * S * 4), prev = renderer.getRenderTarget(), col = renderer.getClearColor(new THREE.Color()), al = renderer.getClearAlpha();
+    for (let pass = 0; pass < 2; pass++) {
+      windMat.uniforms.uCut.value = x; windMat.uniforms.uChair.value = pass;
+      renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(windScene, cam);
+      renderer.readRenderTargetPixels(rt, 0, 0, S, S, buf);
+      for (let i = 0; i < S * S; i++) data[i * 4 + pass] = buf[i * 4] > buf[i * 4 + 1] ? 255 : 0;
+    }
+    for (let i = 0; i < S * S; i++) data[i * 4 + 3] = 255;
+    renderer.setRenderTarget(prev); renderer.setClearColor(col, al);
+    const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat); tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.needsUpdate = true;
+    return tex;
+  }
+  const masks = cuts.map((x, i) => (i === 0 || i === slices ? null : maskAt(x)));
+  rt.dispose(); windMat.dispose();
+
+  // --- 切片 ---
+  const NB = slices - 1;   // 玻璃的块数 = 刀数
+  const paneU = { uBX: { value: cuts.slice(1, slices) }, uBY: { value: new Array(NB).fill(9) }, uBA: { value: new Array(NB).fill(0) } };
+  const giantU = { uKeyK: { value: 1 }, uGrooveK: { value: 1 }, uLitK: { value: 1 }, uRimK: { value: 1 }, uAOg: { value: 1 }, uLineK: { value: 1 } };
+  const capGeo = new THREE.PlaneGeometry(half * 2, half * 2);
+  const slabs = [];
+  for (let i = 0; i < slices; i++) {
+    const g = new THREE.Group(); group.add(g);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', fig.geo.attributes.position); geo.setAttribute('normal', fig.geo.attributes.normal); geo.setAttribute('aKind', fig.geo.attributes.aKind); geo.setAttribute('aAO', fig.geo.attributes.aAO);
+    geo.setIndex(lists[i]); geo.boundingSphere = fig.geo.boundingSphere;
+    const mat = new THREE.ShaderMaterial({ vertexShader: VIRT_VS, fragmentShader: VIRT_FS, side: THREE.DoubleSide, defines: { NB },
+      uniforms: { uClip: { value: new THREE.Vector2(cuts[i], cuts[i + 1]) }, uReveal: shared.uReveal, uTime: shared.uTime, uOp: shared.uOp, uKey: shared.uKey, uHover: { value: 0 }, uDim: { value: 1 }, ...paneU, ...giantU } });
+    const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; g.add(mesh);
+    const caps = [];
+    // 镜头在人的左前方（+X 一侧），所以每片朝 +X 的那个切口是看得见的主面
+    for (const [k, sign] of [[i, -1], [i + 1, 1]]) {
+      if (!masks[k]) continue;
+      const cm = new THREE.ShaderMaterial({ vertexShader: CAP_VS, fragmentShader: CAP_FS, side: THREE.DoubleSide,
+        uniforms: { uMask: { value: masks[k] }, uTime: shared.uTime, uShow: shared.uCap, uHover: mat.uniforms.uHover, uDim: mat.uniforms.uDim, uSeed: { value: k * 0.37 + 0.11 }, uTexel: { value: 1 / S }, uSize: { value: new THREE.Vector2(half * 2 * K, half * 2 * K) } } });
+      const cap = new THREE.Mesh(capGeo, cm);
+      // 掩膜是从 +X 往 −X 看着画的：屏幕向右是 −Z。平面绕 Y 转 +90° 后，它的 +x 正好朝 −Z
+      cap.rotation.y = Math.PI / 2; cap.position.set(cuts[k] + sign * 0.00004, cy, cz); cap.frustumCulled = false;
+      g.add(cap); caps.push(cap);
+    }
+    slabs.push({ group: g, mesh, mat, caps, a: cuts[i], b: cuts[i + 1], hv: 0, baseZ: 0, box: new THREE.Box3(new THREE.Vector3(cuts[i], box.min.y, box.min.z), new THREE.Vector3(cuts[i + 1], box.max.y, box.max.z)) });
+  }
+
+  // --- 玻璃：切开他的是八块和他一样巨大的玻璃，一块接一块从天上砸下来 ---
+  // 每块比人高出一半多（落定以后顶端也在画面外面），宽过人和椅子，厚两米半。夜里的玻璃靠三样东西读出来：
+  // 发绿的厚边和倒角、斜着看时的反光、透过它看到的东西被压暗一点。
+  const gH = (box.max.y - box.min.y) * 1.6, gW = (box.max.z - box.min.z) * 1.24, gT = 0.0052;
+  const glassGeo = new THREE.BoxGeometry(gT, gH, gW); glassGeo.translate(0, gH / 2, 0);   // 原点在底边中点
+  const GLASS_VS = /* glsl */ `varying vec3 vW, vN, vL, vON;
+    void main(){ vL = position; vON = normal; vec4 w = modelMatrix*vec4(position, 1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); gl_Position = projectionMatrix*viewMatrix*w; }`;
+  const GLASS_FS = /* glsl */ `
+    uniform float uA, uV, uFlash, uH, uW, uEdgeK, uHotK, uReflK, uTintK; uniform vec3 uKey;
+    varying vec3 vW, vN, vL, vON;
+    ${GLSL_NOISE}
+    void main(){
+      vec3 jade = vec3(.5,.95,.8);
+      // 下落时底边是一道发烫的刀口，上面拖一点很淡、随速度变长的余光；落地那一下整条底边闪一下
+      float hot = (uV*uV*(exp(-vL.y/.005) + .16*exp(-vL.y/(.015 + .035*uV))) + uFlash*exp(-vL.y/.03))*uHotK;
+      if (abs(vON.x) < .5) {                      // 厚边：玻璃的边在夜里是一条发绿的亮线
+        gl_FragColor = vec4((vec3(.2,.5,.42)*.55*uEdgeK + jade*hot*2.2)*uA, min(1., .75*uEdgeK + hot*.2)*uA); return;
+      }
+      vec3 V = normalize(cameraPosition - vW), N = normalize(vN);
+      // 几百米高的板子不会绝对平：很缓的波，反光跟着起伏
+      vec3 tg = normalize(cross(N, vec3(0., 1., 0.)));
+      N = normalize(N + vec3(0., 1., 0.)*(vn2(vec2(vL.z*2.3, vL.y*1.3) + 7.) - .5)*.06 + tg*(vn2(vec2(vL.z*1.1, vL.y*3.) + 2.) - .5)*.05);
+      float F = .04 + .96*pow(1. - abs(dot(N, V)), 5.);
+      vec3 R = reflect(-V, N);
+      // 映出来的夜：地平线上一圈很淡的余光，往上是深青，地面那一侧几乎全黑；加上主光的一点高光
+      // 压得很暗：夜里的玻璃不是一块发光的板子，是一层几乎看不见的东西，靠边和刀口读出来
+      vec3 env = mix(vec3(.002,.004,.004), mix(vec3(.022,.04,.037), vec3(.004,.008,.008), smoothstep(0., .3, R.y)), smoothstep(-.05, .02, R.y));
+      env += vec3(.9,1.,.95)*pow(max(dot(R, uKey), 0.), 120.)*.7;
+      // 倒角：四条边接住光
+      float e = min(min(vL.y, uH - vL.y), min(vL.z + uW*.5, uW*.5 - vL.z)), fw = fwidth(e);
+      float bev = 1. - smoothstep(.0014, .0014 + fw*1.5, e);
+      vec3 col = env*F*1.2*uReflK + vec3(.01,.026,.022)*.12*uTintK + jade*bev*.3*uEdgeK + jade*hot*1.3;
+      float a = clamp(.07*uTintK + F*.45*min(uReflK, 1.5) + bev*.35*uEdgeK + hot*.25, 0., .95);
+      gl_FragColor = vec4(col*uA, a*uA);
+    }`;
+  const glassU = { uEdgeK: { value: 1 }, uHotK: { value: 1 }, uReflK: { value: 1 }, uTintK: { value: 1 } };   // 所有玻璃共用（Direct：玻璃）
+  const panes = [];
+  for (let k = 1; k < slices; k++) {
+    const m = new THREE.Mesh(glassGeo, new THREE.ShaderMaterial({ vertexShader: GLASS_VS, fragmentShader: GLASS_FS, transparent: true, depthWrite: false,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,   // 预乘：自己的光加上去，身后的东西压暗 a
+      uniforms: { uA: { value: 0 }, uV: { value: 0 }, uFlash: { value: 0 }, uH: { value: gH }, uW: { value: gW }, uKey: shared.uKey, ...glassU } }));
+    m.position.set(cuts[k], 0, cz); m.visible = false; m.renderOrder = 7; m.frustumCulled = false; group.add(m); panes.push(m);
+  }
+  // 落地的冲击：沿着玻璃底边，一圈光贴着地面扩出去，越扩越慢，里面扬起一点尘
+  const shockU = { uSX: { value: cuts.slice(1, slices) }, uAge: { value: new Array(NB).fill(99) }, uCz: { value: cz }, uHW: { value: gW / 2 }, uR: { value: 1 }, uK: { value: 1 } };
+  const sx0 = box.min.x - 3, sx1 = box.max.x + 3, sz0 = cz - gW / 2 - 3, sz1 = cz + gW / 2 + 3;   // 留够冲击波放大到 3 倍的地方
+  const shockGeo = new THREE.PlaneGeometry(sx1 - sx0, sz1 - sz0); shockGeo.rotateX(-Math.PI / 2); shockGeo.translate((sx0 + sx1) / 2, 0.0012, (sz0 + sz1) / 2);
+  const shock = new THREE.Mesh(shockGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, defines: { NB }, uniforms: shockU,
+    vertexShader: 'varying vec3 vL; void main(){ vL = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }',
+    fragmentShader: /* glsl */ `
+      uniform float uSX[NB], uAge[NB], uCz, uHW, uR, uK; varying vec3 vL;
+      ${GLSL_NOISE}
+      void main(){
+        float sum = 0.;
+        for (int k = 0; k < NB; k++) {
+          float a = uAge[k]; if (a > 5.) continue;
+          float dd = length(vec2(abs(vL.x - uSX[k]), max(abs(vL.z - uCz) - uHW, 0.)));
+          float g = 1. - exp(-a*2.2), r = .8*g*uR, w = (.006 + .05*g)*uR;
+          sum += exp(-pow((dd - r)/w, 2.))*exp(-a*1.3)*.9;                                       // 冲击波
+          sum += exp(-dd/.014)*exp(-a*5.)*1.6;                                                     // 落地那一下
+          sum += smoothstep(r, r*.3, dd)*(.35 + .65*vn2(vL.xz*34. + vec2(a*.6, 0.)))*exp(-a*1.1)*.22; // 扬起的尘
+        }
+        gl_FragColor = vec4(vec3(.55,1.,.85)*sum*uK, 1.);
+      }` }));
+  shock.visible = false; shock.renderOrder = 6; shock.frustumCulled = false; group.add(shock);
+
+  // 下落的节奏（单位：layout 的 cut，0…1）：每块从静止开始按重力加速，落地，地面一沉再定住；
+  // 下一块在前一块快落地时才松手，所以是一块接一块。从离镜头远的一侧到近的一侧
+  // 这些都可以在 Direct 的「玻璃」里调（setGlass）：
+  //   overlap 下落要多久（以两块之间的间隔为单位；1 = 前一块落地时下一块刚松手，大于 1 就有一段重叠）
+  //   grav    下落的曲线：2 是自由落体（越落越快），越大越像最后一下砸下来；1 是匀速
+  //   drop    从多高松手（倍数，1 = 底边在人头顶上方大约一个人高）；dip 落地下沉多少（倍数）
+  //   order   0 从离镜头远的一侧到近的一侧，1 反过来，2 从中间往两边
+  const SETTLE = 0.04, DROP = 1.75, DIP = 0.006;
+  const G = { overlap: 1.12, grav: 2, drop: 1, dip: 1, order: 0, thick: 1, height: 1 };
+  let GAP = 0, FALL = 0, rank = [];
+  function schedule() {
+    GAP = (1 - SETTLE) / (NB - 1 + G.overlap); FALL = GAP * G.overlap;
+    const ids = Array.from({ length: NB }, (_, j) => j), mid = (NB - 1) / 2;
+    const seq = G.order === 1 ? ids.reverse() : G.order === 2 ? ids.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid) || a - b) : ids;
+    rank = []; seq.forEach((j, r) => { rank[j] = r; });
+  }
+  schedule();
+  const paneAt = (cut, j) => {
+    const f = (cut - rank[j] * GAP) / FALL, top = DROP * G.drop;
+    if (f <= 0) return { y: top, v: 0, on: 0 };
+    if (f < 1) return { y: top * (1 - Math.pow(f, G.grav)), v: Math.pow(f, Math.max(0, G.grav - 1)), on: 1 };
+    const s = Math.min(1, ((f - 1) * FALL) / SETTLE);
+    return { y: -DIP * G.dip * Math.sin(Math.PI * s) * (1 - 0.5 * s), v: 0, on: 1 };
+  };
+
+  const ray = new THREE.Ray(), inv = new THREE.Matrix4(), hit = new THREE.Vector3();
+  return {
+    group, slabs, cuts, sw, half, cy, cz, K,
+    fx: [...panes, shock],                                  // 预热时要一起编译的东西
+    impacts: () => Array.from({ length: NB }, (_, j) => rank[j] * GAP + FALL),   // 每块玻璃落地的那一刻（cut 的单位）
+    u: giantU,
+    // Direct 的「玻璃」和「巨人」两组滑块
+    setGlass(t) {
+      Object.assign(G, { overlap: t.glassOverlap, grav: t.glassGravity, drop: t.glassDrop, dip: t.glassDip, order: +t.glassOrder, thick: t.glassThick, height: t.glassHeight });
+      schedule(); panes.forEach((m) => m.scale.set(G.thick, G.height, 1));
+      glassU.uEdgeK.value = t.glassEdge; glassU.uHotK.value = t.glassHot; glassU.uReflK.value = t.glassRefl; glassU.uTintK.value = t.glassTint;
+      shockU.uR.value = t.shockSize; shockU.uK.value = t.shockBright; giantU.uLineK.value = t.glassLine;
+    },
+    // gap：相邻两片之间拉开多少（以片厚为单位）；shear：每一片比前一片往后错多少（同样以片厚为单位）。
+    // 镜头在 +X 一侧：靠近镜头的片往后退，后面每一片的切口就露出前缘那一条（头、手、膝），像一叠错开的剖面图。
+    // cut：玻璃落下的进度 0…1；glass：玻璃还有多实（拉开时淡掉）
+    layout(gap, shear, cut, capShow, glass = 1) {
+      const n = slices, mid = (n - 1) / 2;
+      slabs.forEach((s, i) => { s.group.position.x = (i - mid) * sw * gap; s.baseZ = -(i - mid) * sw * shear; });
+      shared.uCap.value = capShow;
+      panes.forEach((m, j) => {
+        const p = paneAt(cut, j), a = p.on * glass, u = m.material.uniforms;
+        // 拉开时，玻璃待在两片之间的缝里跟着走，不会插进哪一片
+        m.position.set(cuts[j + 1] + (j + 0.5 - mid) * sw * gap, p.y, cz - (j + 0.5 - mid) * sw * shear);
+        u.uA.value = a; u.uV.value = p.v; m.visible = a > 0.003;
+        paneU.uBY.value[j] = p.y; paneU.uBA.value[j] = gap < 0.02 ? a : 0;
+      });
+    },
+    // 落地以后过了多少秒（真实时间，由 world.js 记），给冲击波和底边的闪光
+    hits(ages) { ages.forEach((a, j) => { shockU.uAge.value[j] = a; panes[j].material.uniforms.uFlash.value = a < 3 ? Math.exp(-a * 7) : 0; }); shock.visible = ages.some((a) => a < 5); },
+    // 指针指着哪一片（−1 = 没有）
+    pick(raycaster) {
+      group.updateMatrixWorld(true); let best = -1, bd = Infinity;
+      slabs.forEach((s, i) => {
+        inv.copy(s.group.matrixWorld).invert(); ray.copy(raycaster.ray).applyMatrix4(inv);
+        if (ray.intersectBox(s.box, hit)) { const d = hit.distanceToSquared(ray.origin); if (d < bd) { bd = d; best = i; } }
+      });
+      return best;
+    },
+  };
+}

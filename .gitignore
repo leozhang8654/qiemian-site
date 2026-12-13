@@ -1,7 +1,12 @@
 node_modules/
 dist/
 .DS_Store
+.env*
 *.log
-
-# Direct mode 的截图（notes.json 保留）
-direction/shots/
+.claude/
+.impeccable/
+CLAUDE.md
+*Prompt*.md
+direction/
+__pycache__/
+*.blend*

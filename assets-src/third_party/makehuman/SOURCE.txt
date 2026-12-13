@@ -1,0 +1,47 @@
+MakeHuman base mesh, shape targets, rig and skin weights (as distributed with MPFB2)
+====================================================================================
+
+What        The "hm08" human base mesh, twelve macro shape targets (six young shape families and
+            six leaner builds of the universal young body), the default skeleton and its skin weights. Data only: no MakeHuman / MPFB program code is used or included.
+Authors     The MakeHuman team (www.makehumancommunity.org). The base mesh header names
+            Data Collection AB, Joel Palmius and Jonas Hauquier as the copyright holders
+            at the time of its release to CC0 (September 2020).
+License     CC0 1.0 Universal (public domain dedication). See LICENSE.md (section C, "The
+            license for the bundled assets", and section D on output) and LICENSE.ASSETS.md,
+            both copied unchanged from the same repository commit.
+Source      https://github.com/makehumancommunity/mpfb2
+            commit 0bf1118c5918b60c6f86c7ad7f05fa3cf1012613 (master on the day of download)
+Retrieved   2026-12-12, file by file from raw.githubusercontent.com at that commit
+
+Files here                          path in the repository
+  base.obj                          src/mpfb/data/3dobjs/base.obj
+  rig.default.json                  src/mpfb/data/rigs/standard/rig.default.json
+  weights.default.json              src/mpfb/data/rigs/standard/weights.default.json
+  basemesh_vertex_groups.json       src/mpfb/data/mesh_metadata/basemesh_vertex_groups.json
+  targets/<group>-<sex>-young.target.gz   src/mpfb/data/targets/macrodetails/ (six files:
+                                    african, asian, caucasian x female, male)
+  targets/universal-<sex>-young-<build>.target.gz   same folder (six files: female, male x
+                                    averagemuscle-minweight, minmuscle-averageweight,
+                                    minmuscle-minweight); retrieved the same day, same commit
+  LICENSE.md, LICENSE.ASSETS.md     repository root
+
+SHA-256
+  8e761e6624b8f54536409135d1636da63b32486a90d4897f84e121d144f6fb4c  base.obj
+  8b949de35c2dd70dbb5094e57a8586c3b9a9f650775a293212581a8f67be6797  rig.default.json
+  154b866774a8c2b055a8e86419f22a87b76c60440fdcb70bcb78345f00924e89  weights.default.json
+  8cb1417bc55ae5ec8aa99f90734e81ed5fbb556511ff6a2c00e0534b70911444  basemesh_vertex_groups.json
+  1147ae55ecb0f66bade3f45176b3af187e265878322db172ad1090e9f3108e84  targets/african-female-young.target.gz
+  05ed84d6df36e788cdfa8da0be15376850524b960cf2f17f3e592b9cf7d21c85  targets/african-male-young.target.gz
+  ee17da733288434e5b6fa120497f1fa6e72bf7faad5d694b0431d7275139170d  targets/asian-female-young.target.gz
+  0928ed8b9f08f60afb9884cf9e9f33a939ed3a85d7f136de9ccc88a76981d6d7  targets/asian-male-young.target.gz
+  e9d6212373ac5f1e2c596fa145e363385f4d169c3c6c88ede3bab93b681af041  targets/caucasian-female-young.target.gz
+  ffe69537e53148edff2776204ba48cf3bf1f3cbc72966592c8a562ab80b07333  targets/caucasian-male-young.target.gz
+  5c65527e5d6e83b98ffa3da5bd61372eff70f89e95585bdacd0e3f70e48062aa  targets/universal-female-young-averagemuscle-minweight.target.gz
+  2d939513053fb4a58b6752457c00419c0a2b6a658f0f034dc079d59e19931627  targets/universal-female-young-minmuscle-averageweight.target.gz
+  18ecff47c3606608472afab0f79a88afaf0c3d5c139bf81c1ef7867a9a9b78a5  targets/universal-female-young-minmuscle-minweight.target.gz
+  e4a993057e265088e082ee2aeccc860505e759b27251dc63a78314e1f8c78a16  targets/universal-male-young-averagemuscle-minweight.target.gz
+  d1c0a768f42219e9630f08805939510efbe2a390b451fa52cc575205bc761d7e  targets/universal-male-young-minmuscle-averageweight.target.gz
+  166a31465a2790a321e55e274a7f43c56bfe58ad1cf443afacd45a7a23abf407  targets/universal-male-young-minmuscle-minweight.target.gz
+
+The files are unmodified. How they are used and what is changed on the way to the site's
+model is described in ../../CREDITS.md and in tools/blender/build_figure2.py.

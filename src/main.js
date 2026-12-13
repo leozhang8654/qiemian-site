@@ -1,84 +1,172 @@
-// 切面主页：滚动驱动的 3D 场景。往下滚，房间按渲染层崩解，玻璃落下把少年切开，滚到底是七片切面组成的目录。
+// 切面主页：滚动驱动的一段影片。滚动位置就是时间轴——
+// 房间里的人 → 夜里的城市 → 城市还原成数据 → 数据重组成同一个人 → 切开。
 import { SECTIONS } from './sections.js';
-import { tune, tuneReady } from './tune.js';
+import { tune, tuneReady, TUNE_DEFAULTS } from './tune.js';
 import { applyLayout } from './layout.js';
-
-// 阶段：剧情时间换算成滚动位置（与 proto.js 的 WARP 一致）
-const WARP = [[0, 0], [0.395, 0.548], [0.524, 0.553], [0.592, 0.645], [1, 1]];
-const unwarp = (u) => { for (let i = 1; i < WARP.length; i++) if (u <= WARP[i][1] || i === WARP.length - 1) { const a = WARP[i - 1], b = WARP[i]; return a[0] + (b[0] - a[0]) * Math.min(1, Math.max(0, (u - a[1]) / (b[1] - a[1]))); } };
-const STAGES = [['完整', 0], ['贴图', 0.12], ['颜色', 0.26], ['细节', 0.38], ['粗模', 0.48], ['城市', 0.551], ['玻璃', 0.6], ['目录', 1]].map(([n, u]) => [n, +unwarp(u).toFixed(3)]);
-// 字幕暂时不用（文案留着备用）
-// const SUBS = [[0, 0.12, '这个世界，可能是假的。'], [0.17, 0.32, '我对它的一切了解，都来自感知。'], [0.42, 0.56, '感知它的身体，也由它构成。'], [0.68, 0.83, '那么，“我”在哪里？'], [0.93, 1.01, '在这里。选一片，或继续往下。']];
+import { CHAPTERS, clamp01, scrollOf, storyOf, SCROLL_LEN } from './stage/timeline.js';
 
 const $ = (id) => document.getElementById(id);
-const chips = $('chips'), panel = $('panel'), sc = $('scrolly'), barI = $('barI');
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-let P = null, target = 0, cur = 0, stageNow = 0;
+const params = new URLSearchParams(location.search);
+// 系统设了「减弱动态效果」，或者网址带 ?motion=reduce：不做缓动和自动的动态，章节之间直接切换
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || params.get('motion') === 'reduce';
+const sc = $('scrolly'), stage = $('stage'), veil = $('veil'), barI = $('barI'), caption = $('caption'), labels = $('labels'), sliceNote = $('slice-note'), end = $('end');
+let P = null, target = 0, cur = 0, chapterNow = -1, focusNow = -1, lastTick = performance.now();
 
-// 阶段按钮（只在 Direct mode 开着时显示）和“直接到目录”
-chips.innerHTML = STAGES.map(([n, t]) => `<button class="chip" data-t="${t}">${n}</button>`).join('');
+// Direct mode 用的阶段按钮（比章节细）：[名字, 剧情时间]
+const STAGES = [['房间', 0], ['退出', 0.2], ['城市', 0.325], ['扫描', 0.48], ['点云', 0.625], ['重组', 0.75], ['人', 0.845], ['切开', 0.915], ['切面', 1]];
+const stageAt = (t) => { let i = 0; STAGES.forEach(([, u], k) => { if (t >= u - 0.03) i = k; }); return i; };
+
+// ---------- 滚动位置 ↔ 时间 ----------
+// 影片在滚动到 97% 时放完，最后一小段留给停在切面上。
+// 滚动进度和剧情时间之间隔着 timeline.js 的 PACE：玻璃落下的那一段滚得慢，所以页面也相应加长，别的段落滚动的距离不变
+const END = 0.97;
+const fitHeight = () => { sc.style.height = `${(100 + 1050 * SCROLL_LEN).toFixed(1)}vh`; };   // 不放慢时是 1150vh
+fitHeight();
 const span = () => Math.max(1, sc.offsetHeight - innerHeight);
-const scrollToT = (t) => scrollTo({ top: sc.offsetTop + (Math.min(1, t) / 1.06) * span() + (t >= 1 ? 4 : 0), behavior: reduce ? 'auto' : 'smooth' });
-chips.addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b) scrollToT(+b.dataset.t); });
-$('skip').addEventListener('click', () => scrollToT(1));
+const yOf = (t) => sc.offsetTop + scrollOf(t) * END * span() + (t >= 1 ? 2 : 0);
+function readScroll() { target = storyOf(clamp01(-sc.getBoundingClientRect().top / span() / END)); }
+addEventListener('scroll', readScroll, { passive: true }); addEventListener('resize', readScroll);
 
-// 滚动位置就是时间轴
-function readScroll() { const r = sc.getBoundingClientRect(); target = Math.min(1, Math.max(0, -r.top / span()) * 1.06); }
-addEventListener('scroll', readScroll, { passive: true }); addEventListener('resize', readScroll); readScroll();
-function showUI(t, stage) {
-  stageNow = stage;
-  chips.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === stage));
-  barI.style.width = (t * 100).toFixed(1) + '%';
-}
-function tick() {
-  if (P && Math.abs(target - cur) > 0.0003) {
-    cur += (target - cur) * (reduce ? 1 : 0.14);
-    if (cur < 0.97 && panel.classList.contains('on')) P.focus(-1);
-    P.setT(cur);
-  }
+function tick(now) {
   requestAnimationFrame(tick);
+  const dt = Math.min(0.1, (now - lastTick) / 1000); lastTick = now;
+  if (!P) return;
+  const d = target - cur;
+  if (Math.abs(d) > 2e-5) { cur = Math.abs(d) < 1e-4 || reduce ? target : cur + d * (1 - Math.exp(-dt * 6.5)); P.setT(cur); }
+}
+// 落到某一刻：不经过中间的画面
+function land(t) {
+  scrollTo({ top: yOf(t), behavior: 'instant' }); readScroll();
+  cur = target; if (P) { P.focus(-1); P.setT(cur); P.snap(); }
+}
+// 去某一刻。近的就滚过去；远的先暗场、落下、再亮起来，免得整段影片在一秒里闪过去
+let veilTimer = 0;
+function goT(t) {
+  if (!reduce && Math.abs(t - cur) < 0.1) return scrollTo({ top: yOf(t), behavior: 'smooth' });
+  veil.classList.add('is-on'); clearTimeout(veilTimer);
+  veilTimer = setTimeout(() => { land(t); requestAnimationFrame(() => requestAnimationFrame(() => veil.classList.remove('is-on'))); }, reduce ? 0 : 330);
 }
 
-// 点中一片切面
-function onSelect(i) {
-  panel.classList.toggle('on', i >= 0); if (i < 0) return;
-  const s = SECTIONS[i];
-  $('pNo').textContent = `切面 ${s.no}`;
-  $('pName').textContent = `${s.name} · ${s.topic}`;
-  $('pSub').textContent = s.sub;
+// ---------- 界面 ----------
+const chaptersEl = $('chapters');
+chaptersEl.innerHTML = CHAPTERS.map((c, i) => `<button type="button" data-i="${i}" aria-label="第 ${i + 1} 章：${c.name}"><span>${c.name}</span>${c.no}</button>`).join('');
+chaptersEl.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) goT(CHAPTERS[+b.dataset.i].at); });
+const chips = $('chips');
+chips.innerHTML = STAGES.map(([n, t]) => `<button type="button" class="chip" data-t="${t}">${n}</button>`).join('');
+chips.addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b) land(+b.dataset.t); });
+$('skip').addEventListener('click', () => goT(1));
+$('replay').addEventListener('click', () => goT(0));
+$('mark').addEventListener('click', (e) => { e.preventDefault(); goT(0); });
+$('skip-link').addEventListener('click', (e) => { e.preventDefault(); goT(1); setTimeout(() => end.focus({ preventScroll: true }), 900); });
+addEventListener('keydown', (e) => {
+  if (e.target.closest?.('input, textarea, [contenteditable], dialog') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Escape' && P) P.focus(-1);
+  if (/^[1-5]$/.test(e.key) && !document.body.classList.contains('is-directing')) goT(CHAPTERS[+e.key - 1].at);
+});
+
+let capTimer = 0;
+function showUI({ t, chapter }) {
+  barI.style.transform = `scaleX(${t.toFixed(4)})`;
+  stage.style.setProperty('--title', clamp01(1 - t / 0.03).toFixed(3));
+  end.classList.toggle('is-on', t > 0.985 && focusNow < 0);
+  chips.querySelectorAll('.chip').forEach((c, i) => c.classList.toggle('on', i === stageAt(t)));
+  if (chapter === chapterNow) return;
+  const first = chapterNow < 0; chapterNow = chapter;
+  chaptersEl.querySelectorAll('button').forEach((b, i) => (i === chapter ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current')));
+  const c = CHAPTERS[chapter], write = () => { $('capNo').textContent = c.no; $('capName').textContent = c.name; $('capLine').textContent = c.line; caption.classList.remove('is-out'); applyLayout(); };
+  clearTimeout(capTimer);
+  if (first || reduce) write(); else { caption.classList.add('is-out'); capTimer = setTimeout(write, 420); }
 }
-$('pBack').addEventListener('click', () => P && P.focus(-1));
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && P) P.focus(-1); });
+
+// 切片的编号：真的按钮，键盘也能选
+let labelEls = [];
+function makeLabels(n) {
+  $('sliceOf').textContent = String(n).padStart(2, '0');
+  labels.innerHTML = Array.from({ length: n }, (_, i) => `<button type="button" data-i="${i}" aria-label="切面 ${i + 1}，共 ${n} 片">${String(i + 1).padStart(2, '0')}</button>`).join('');
+  labelEls = [...labels.children];
+  labels.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && P) P.focus(P.focused === +b.dataset.i ? -1 : +b.dataset.i); });
+}
+function onSlices({ show, pos, hover, focus }) {
+  labels.classList.toggle('is-on', show); labels.classList.toggle('has-focus', focus >= 0);
+  if (!show) return;
+  labelEls.forEach((el, i) => { el.style.transform = `translate(${pos[i].x.toFixed(1)}px,${pos[i].y.toFixed(1)}px)`; el.classList.toggle('is-hot', i === hover || i === focus); });
+}
+function onSelect(i) {
+  focusNow = i; sliceNote.classList.toggle('is-on', i >= 0); end.classList.toggle('is-on', i < 0 && cur > 0.985);
+  if (i >= 0) $('sliceNo').textContent = String(i + 1).padStart(2, '0');
+}
+$('slice-back').addEventListener('click', () => P && P.focus(-1));
+
+// 索引：现有的七个题目
+const index = $('index');
+$('index-list').innerHTML = SECTIONS.map((s) => `<li><span class="no">${s.no}</span><span class="name">${s.name}<em>${s.topic}</em></span><span class="sub">${s.sub}</span></li>`).join('');
+for (const id of ['open-index', 'open-index-2']) $(id).addEventListener('click', () => index.showModal());
+$('close-index').addEventListener('click', () => index.close());
+index.addEventListener('click', (e) => { if (e.target === index) index.close(); });
 
 // 负责人在 Direct mode 里移动、改写的东西（正式网站也要）
 tuneReady.then(() => applyLayout());
 
-const low = matchMedia('(max-width: 700px)').matches || (navigator.hardwareConcurrency || 8) <= 4;
-Promise.all([import('./proto.js'), tuneReady]).then(([{ createPrototype }]) => {
-  P = createPrototype($('stage'), {
-    low, tune: { ...tune.values, cams: tune.cams },
-    onState: ({ t, stage }) => showUI(t, stage),
-    onSelect,
-  });
-  $('load').remove();
-  cur = -1; tick();
-  if (import.meta.env.DEV) { window.__P = P; directButton(); }
-}).catch(() => { $('load').textContent = '3D 场景没能加载（可能浏览器不支持 WebGL）。'; });
+// ---------- 载入 ----------
+const loader = $('loader'), loadI = $('loadI'), loadText = $('loadText');
+const onProgress = (p, text) => { loadI.style.transform = `scaleX(${p.toFixed(3)})`; if (text != null) loadText.textContent = text || '好了'; };
+function pickQuality() {
+  const coarse = matchMedia('(pointer: coarse)').matches, small = Math.min(screen.width, screen.height) < 700;
+  const weak = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;
+  const want = params.get('q'), low = want ? want === 'low' : (coarse && small) || weak;
+  const q = low ? { name: 'low', low: true, dprMax: 1.25, dprMin: 0.75, samples: 2, points: 110000 }
+    : { name: 'high', low: false, dprMax: 1.5, dprMin: 0.8, samples: 4, points: 420000 };
+  if (+params.get('dpr')) q.dprMax = q.dprMin = +params.get('dpr'); // 测性能、拍图用：?dpr=2 固定按这个分辨率渲染，不自动降
+  return q;
+}
+// 浏览器画不了 3D：五张静帧
+function fallback(why) {
+  document.body.classList.add('no-gl'); $('fallback').hidden = false;
+  if (why) $('fallback-note').textContent = why;
+  $('fallback-list').innerHTML = CHAPTERS.map((c) => `<li><img src="${import.meta.env.BASE_URL}img/still-${c.id}.jpg" alt="${c.name}：${c.line}" width="1600" height="900" loading="lazy"><p class="caption__label"><span>${c.no}</span><span class="caption__rule"></span><span>${c.name}</span></p><p class="caption__line">${c.line}</p></li>`).join('');
+}
+const canGL = (() => { try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; } })();
+if (!canGL || params.has('nogl')) fallback();
+else {
+  const quality = pickQuality();
+  Promise.all([import('./stage/world.js'), tuneReady]).then(([{ createWorld }]) => createWorld(stage, {
+    quality, reduce, defaults: TUNE_DEFAULTS, tune: { ...tune.values, cams: tune.cams },
+    onState: showUI, onProgress, onSlices, onSelect,
+    onLost: () => { veil.classList.add('is-on'); },
+    onPace: () => { const t = cur; fitHeight(); if (P) land(t); },   // 玻璃那一段滚动的快慢变了：页面改长短，画面留在原地
+  })).then((world) => {
+    P = world; makeLabels(P.slices);
+    if (params.has('t')) land(+params.get('t')); else { readScroll(); cur = target; P.setT(cur); P.snap(); }
+    loader.classList.add('is-done'); setTimeout(() => loader.remove(), 1300);
+    requestAnimationFrame(tick);
+    if (import.meta.env.DEV) { window.__P = P; window.__land = land; window.__shot = shot; directButton(); }
+  }).catch((err) => { console.error(err); fallback('3D 画面没能载入，下面是五个阶段的静帧。'); });
+}
+
+// 开发用：把某一刻的 3D 画面存成 direction/captures/<name>.jpg（文档里的图和静帧就是这样拍的）
+async function shot(name, t, w = 1920) {
+  if (t != null) land(t);
+  await new Promise((r) => setTimeout(r, 700));
+  const data = P.capture(w).toDataURL('image/jpeg', 0.92);
+  return (await fetch('/__direct/capture', { method: 'POST', body: JSON.stringify({ name, data }) })).json();
+}
 
 // ---------- Direct mode：只在本地开发服务器里有（npm run direct） ----------
 // 打包时 import.meta.env.DEV 是 false，这一段连同面板代码都不会进 dist。
 let direct = null;
 function openDirect() {
   if (direct) return direct.then((d) => d.toggle());
-  if (!new URLSearchParams(location.search).has('direct')) history.replaceState(null, '', '?direct' + location.hash);
+  if (!params.has('direct')) history.replaceState(null, '', '?direct' + location.hash);
+  // 备注里「点中的切片」：现在切片只有编号，还没有内容
+  const slices = Array.from({ length: P.slices }, (_, i) => ({ id: `slice-${i + 1}`, no: String(i + 1).padStart(2, '0'), name: '' }));
   direct = import('./direct/direct.js').then((m) => m.mount({
-    P, tune, sections: SECTIONS,
-    stages: STAGES.map(([n]) => n), stage: () => stageNow,
-    goTo: jumpTo,
+    P, tune, sections: slices,
+    stages: STAGES.map(([n]) => n), stage: () => stageAt(cur),
+    goTo: jumpTo, land,
   }));
 }
 // 点面板里的一条备注时，页面跳到写备注时的位置 y（像素）。
-// 只改滚动的话，tick() 会让场景从现在的时刻一路快进或倒放到那里（每帧走剩下距离的 14%）。
+// 只改滚动的话，tick() 会让场景从现在的时刻一路快进或倒放到那里。
 function jumpTo(y) {
   scrollTo({ top: y, behavior: 'auto' });
   readScroll();
@@ -93,5 +181,5 @@ function directButton() {
     + 'font:600 12px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.16em;color:#fff;background:#ff3b6b;box-shadow:0 6px 20px rgb(0 0 0 / .4);cursor:pointer';
   b.addEventListener('click', openDirect);
   document.body.append(b);
-  if (new URLSearchParams(location.search).has('direct')) openDirect();
+  if (params.has('direct')) openDirect();
 }

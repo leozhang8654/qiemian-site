@@ -3,7 +3,7 @@
 import { applyLayout } from '../layout.js';
 
 // 能被移动的块。新加的页面文字或控件，把它的选择器加在这里
-const BLOCKS = '.hud > *, .hud .chips, .panel, .bar, .load, main > section > :not(.pin)';
+const BLOCKS = '.top > *, .title, .caption, .chapters, .hint, .end, .slice-note, .bar';
 // Direct 自己的界面（面板、框、表单、按钮），工具不去碰它们
 export const DIRECT_UI = '.direct-panel, .direct-frame, .direct-textbox, .direct-draft, .direct-banner, .direct-open, .tp-dfwv';
 const round = (v, d = 2) => Math.round(v * 10 ** d) / 10 ** d;

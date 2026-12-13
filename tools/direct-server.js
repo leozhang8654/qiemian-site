@@ -66,6 +66,14 @@ export function directServer() {
             await saveNotes(notes.filter((n) => n.id !== body.id));
             return send(res, 200, { ok: true });
           }
+          // Full-size stills of the 3D layer (for docs/ and the no-WebGL fallback): direction/captures/<name>.jpg
+          if (route === '/capture') {
+            const dir = path.join(root, 'direction', 'captures');
+            await fs.mkdir(dir, { recursive: true });
+            const name = String(body.name || 'shot').replace(/[^\w.-]/g, '_');
+            await fs.writeFile(path.join(dir, `${name}.jpg`), Buffer.from(body.data.split(',')[1], 'base64'));
+            return send(res, 200, { ok: true, file: `direction/captures/${name}.jpg` });
+          }
           if (route === '/tune') {
             await fs.writeFile(tuneFile, JSON.stringify(body, null, 2) + '\n');
             return send(res, 200, { ok: true });

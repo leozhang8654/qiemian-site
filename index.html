@@ -2,30 +2,98 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#010203">
+<meta name="description" content="切面：一个人住在城市里，城市变成这个人，再被切开。">
 <title>切面</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500;700;900&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;900&family=Noto+Sans+SC:wght@300;400;500&family=IBM+Plex+Mono:wght@300;400&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
+<a class="skip-link" href="#end" id="skip-link">跳过开场，直接到切面</a>
+
 <main>
-  <section class="scrolly" id="scrolly" aria-label="切面">
+  <section class="scrolly" id="scrolly" aria-label="切面：房间、城市、转化、重构、切面">
     <div class="pin">
       <div class="stage" id="stage">
-        <div class="load" id="load">正在加载…</div>
-        <div class="hud"><div class="chips" id="chips"></div><button id="skip">直接到目录</button></div>
-        <div class="bar"><i id="barI"></i></div>
-        <div class="panel" id="panel" role="dialog" aria-live="polite">
-          <div class="small" id="pNo"></div>
-          <h3 id="pName"></h3>
-          <p id="pSub" class="mut"></p>
-          <div class="ctrl"><button id="pBack">返回列阵</button></div>
+        <!-- 3D 画面插在这里（canvas） -->
+        <div class="veil" id="veil" aria-hidden="true"></div>
+
+        <header class="top">
+          <a class="mark" href="#top" id="mark" aria-label="切面，回到开头"><span class="mark__cn">切面</span><span class="mark__en">QIEMIAN</span></a>
+          <div class="chips" id="chips"></div>
+          <nav class="top__nav" aria-label="页面">
+            <button type="button" class="link" id="open-index" aria-haspopup="dialog">索引</button>
+            <button type="button" class="link" id="skip">跳到切面</button>
+          </nav>
+        </header>
+
+        <div class="title" id="title">
+          <h1 class="title__cn">切面</h1>
+          <p class="title__en">QIEMIAN</p>
         </div>
+
+        <div class="caption" id="caption" aria-live="polite">
+          <p class="caption__label"><span id="capNo">01</span><span class="caption__rule" aria-hidden="true"></span><span id="capName">房间</span></p>
+          <p class="caption__line" id="capLine">有人坐在城市里。</p>
+        </div>
+
+        <nav class="chapters" id="chapters" aria-label="章节"></nav>
+
+        <p class="hint" id="hint" aria-hidden="true"><span class="hint__line"></span>向下滚动</p>
+
+        <div class="labels" id="labels"></div>
+
+        <div class="slice-note" id="slice-note" role="status">
+          <p class="slice-note__no"><span id="sliceNo">01</span><span class="slice-note__of"> / <span id="sliceOf">09</span></span></p>
+          <p class="slice-note__text">这一片还空着。</p>
+          <button type="button" class="link" id="slice-back">放回去</button>
+        </div>
+
+        <div class="end" id="end" tabindex="-1">
+          <p class="end__hint" id="end-hint">指向一片，把它抽出来</p>
+          <div class="end__nav">
+            <button type="button" class="link" id="replay">从头再看</button>
+            <button type="button" class="link" id="open-index-2" aria-haspopup="dialog">索引</button>
+          </div>
+        </div>
+
+        <div class="bar" aria-hidden="true"><i id="barI"></i></div>
       </div>
     </div>
   </section>
 </main>
+
+<!-- 载入 -->
+<div class="loader" id="loader" role="status" aria-live="polite">
+  <div class="loader__in">
+    <p class="loader__cn">切面</p>
+    <p class="loader__en">QIEMIAN</p>
+    <div class="loader__bar"><i id="loadI"></i></div>
+    <p class="loader__text" id="loadText">正在载入</p>
+  </div>
+</div>
+
+<!-- 索引：现有的内容。它们将来怎样对应到切片，还没有决定 -->
+<dialog class="index" id="index" aria-labelledby="index-title">
+  <div class="index__in">
+    <header class="index__head">
+      <h2 id="index-title">索引</h2>
+      <button type="button" class="link" id="close-index">关闭</button>
+    </header>
+    <p class="index__note">这里是目前已有的七个题目。它们怎样落到切片上，还没有定。</p>
+    <ol class="index__list" id="index-list"></ol>
+  </div>
+</dialog>
+
+<!-- 浏览器画不了 3D 时：五张静帧 -->
+<div class="fallback" id="fallback" hidden>
+  <header class="fallback__head"><p class="mark"><span class="mark__cn">切面</span><span class="mark__en">QIEMIAN</span></p><p class="fallback__note" id="fallback-note">这个浏览器没能打开 3D 画面，下面是五个阶段的静帧。</p></header>
+  <ol class="fallback__list" id="fallback-list"></ol>
+</div>
+
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

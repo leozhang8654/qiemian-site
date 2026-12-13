@@ -30,7 +30,7 @@ export function mountTextEditor({ tune, save, toast }) {
     return null;
   }
   // 由代码填进去的文字（切片名字、说明面板），或里面还套着别的元素的，只能改样式
-  const fixed = (node) => !!node.closest('[data-f], .slab, #panel') || [...node.children].some((c) => !INLINE.has(c.tagName));
+  const fixed = (node) => !!node.closest('[data-f], .labels, .slice-note__no, #chips, #chapters') || [...node.children].some((c) => !INLINE.has(c.tagName));
   function outline(node) {
     frame.hidden = !node; if (!node) return;
     const r = node.getBoundingClientRect();

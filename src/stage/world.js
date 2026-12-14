@@ -77,8 +77,8 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
   const GL = (x, y, z) => [HOME.x + x * cs + z * sn, y, HOME.z - x * sn + z * cs];          // 巨人局部（米，已放大）→ 世界
   const FT = [FIG_POS.x + 0.38, 0.9, FIG_POS.z - 0.06]; // 人的身体中心（头前倾，所以在椅子前面，也就是偏东）
   // [剧情时间, 位置, 看向, 视野角]
-  // 一条连续的后退：从人的面前（他的左前方）退出东面的玻璃，离开塔顶，一路升到城市东北方的高处。
-  // 停下来的那个画面是城市的主镜头：塔在画面中上部，放射大道从四面汇向它，城市一直铺到地平线，地平线在画面最上面一条。
+  // 一条连续的后退：从人的面前（他的左前方）退出东面的玻璃，离开塔顶，掠过楼群，沿主街退出核心区。
+  // 停下来的那个画面是城市的主镜头：视线穿过两侧街区抵达塔顶，扫描时再抬高机位。
   const keys0 = [
     // 开场：镜头在人的左前方、略高，略微俯视。人在画面右侧三分之一，身后是玻璃转角和脚下铺开的城市；面前留空放题目
     [0.0, RL(-1.92, 1.43, -3.63), RL(FT[0] + 0.18, 0.73, FT[2] + 0.22), 30],  // 整个人连同脚和落在地毯上的影子都在画面里，四周再留一点房间
@@ -127,7 +127,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
   // ---------- 可调参数（Direct mode 的滑块） ----------
   const C = (r, g, b) => new THREE.Color(r, g, b);
   // 夜空：近黑，地平线上一层很薄的青绿色余光。不要灰蒙蒙的（太亮、太灰），也不要蓝色
-  const NIGHT = { glow: C(.011, .015, .012), hor: C(.005, .014, .0145), fog: C(.003, .0075, .0078), zen: C(.0006, .0018, .0022) };
+  const NIGHT = { glow: C(.021, .046, .046), hor: C(.006, .018, .025), fog: C(.005, .014, .017), zen: C(.0007, .002, .003) };
   const DATA = { glow: C(.006, .02, .017), hor: C(.006, .016, .014), fog: C(.003, .008, .007), zen: C(.0008, .003, .0028) };
   function retune(patch = {}) {
     Object.assign(TN, patch); if (patch.cams) TN.cams = patch.cams.map((c) => [c[0], [...c[1]], [...c[2]], ...(c[3] != null ? [c[3]] : [])]);
@@ -176,7 +176,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     u.uSkyGlow.value.lerpColors(NIGHT.glow, DATA.glow, dk); u.uSkyHor.value.lerpColors(NIGHT.hor, DATA.hor, dk);
     u.uFogC.value.lerpColors(NIGHT.fog, DATA.fog, dk); u.uSkyZen.value.lerpColors(NIGHT.zen, DATA.zen, dk);
     for (const c of [u.uSkyGlow, u.uSkyHor, u.uSkyZen]) c.value.multiplyScalar(TN.skyDepth);
-    u.uFogD.value = lerp(0.00031, 0.00022, dk) * TN.fog; u.uDome.value = 1 - dk;
+    u.uFogD.value = lerp(0.00049, 0.00022, dk) * TN.fog; u.uDome.value = 1 - dk;
     // 椅面、骨盆、前臂附近密集的截面可以快一些，给肩颈和头部留出完整的一拍。
     const phase = within(SEG.morph, t);
     const mp = phase + TN.morphEase*phase*phase*(1-phase);

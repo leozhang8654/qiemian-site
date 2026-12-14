@@ -9,7 +9,7 @@ export const TUNE_DEFAULTS = {
   // 画面
   exposure: 1, fov: 1, bloom: 1, grain: 0.02, vignette: 0.55, tint: 1, ca: 1, parallax: 1,
   // 房间
-  lampKey: 1, lampCove: 1, roomSky: 1, roomRim: 1, roomNiche: 1, tableColor: '#b4a48d', rugColor: '#211f1d', towerGlow: 0,
+  lampKey: 1, lampCove: 1, roomSky: 1, roomRim: 1, roomNiche: 1, tableColor: '#b4a48d', rugColor: '#211f1d', towerGlow: .23,
   // 房间里的人偶（材质；体型和脸在 Blender 脚本里，见 README「制作流程」）
   figColor: '#d9e0e2', figRough: 0.38, figCoat: 0.51, figCoatRough: 0.16, jointColor: '#2d2f32', jointRough: 0.52, figEnv: 1.5, figAO: 1.16, chairColor: '#462126',
   // 城市
@@ -17,7 +17,7 @@ export const TUNE_DEFAULTS = {
   // 转化：扫描波之后，白绿色的线和点
   scanBright: 1, clayBright: 1, blueprint: 1, lineHold: 1, storeys: 1, flightLight: 1, drawLength: 1, planBright: 1,
   // 城市的规划（打开页面时生成一次，改完要刷新）
-  cityHmax: 236, nearDetail: 1, cityDome: 1, cityPark: 0.07, cityArchitecture: 1, cityRoof: 1, traffic: 1, roadMark: 1,
+  cityHmax: 290, nearDetail: 1, cityDome: 1, cityPark: 0.07, cityArchitecture: 1, cityRoof: 1, traffic: 1, roadMark: 1,
   // 巨人（城市重组成的那个人）
   giantKey: 1, giantGroove: 1, giantLit: 0, giantRim: 1, giantAO: 1, cutBack: 1,
   // 玻璃：一块块落下切开他

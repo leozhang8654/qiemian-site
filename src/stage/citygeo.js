@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 // 材质编号（与 citymat.js 对应）
-export const MAT = { CONC: 0, GLASS: 1, METAL: 2, DARK: 3, STONE: 4, BRICK: 5, TILE: 6, SOLID: 7, FACADE: 8, ROAD: 9, WALK: 10, CURB: 11, PAVE: 12, WIN: 13, VOID: 14, PANEL: 15 };
+export const MAT = { CONC: 0, GLASS: 1, METAL: 2, DARK: 3, STONE: 4, BRICK: 5, TILE: 6, SOLID: 7, FACADE: 8, ROAD: 9, WALK: 10, CURB: 11, PAVE: 12, WIN: 13, VOID: 14, PANEL: 15, SOFFIT: 16, FLUTE: 17 };
 // 立面风格编号（远处平面立面用它决定窗户的画法）
 export const STY = { deco: 1, curtain: 2, grid: 3, ribbon: 4, punched: 5, fins: 6, balcony: 7, solid: 8, louver: 9 };
 // 构件层级：0 体块，1 主要结构，2 次级构件，3 细部（崩解时从 3 往 0 依次消失）

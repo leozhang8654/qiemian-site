@@ -1,13 +1,7 @@
 // 夜里的大都市。房间在城市正中那座塔的顶上，是整座城市的最高点；之后扫描波从房间向外，把城市还原成数据。
 //
-// 规划：
-//   · 不是网格。城市从中心向外放射—环形生长：七条略带弯曲的放射大道从塔下的广场出发，五圈不规则的环路套着它；
-//     往外，放射大道之间再分出次一级的大道。大道和环路把城市切成几十片街区，每一片有自己的朝向、街区尺度和密度，
-//     有几片是公园。所以从空中看是一张有中心、有方向、疏密不匀的城市肌理，而不是一块均匀的棋盘。
-//   · 天际线是一个平缓的穹顶：中心高、向外渐低，楼与楼之间只有小幅起伏。没有超高层，没有任何一栋楼像柱子一样戳出来。
-//     唯一高出天际线的是「家」塔——房间就在它的顶上。
-//   · 没有江、湖、桥；没有发光的塔冠、光带、光柱。楼靠体量、立面和屋顶被认出来，光只来自窗、街道和车。
-//   · 城市边缘以外是一片伸到地平线的灯海（citymat.js）。
+// 七条大道和环路切分地块。片区高度、主街视廊、标志性塔群由 districts.js 决定。
+import { avenueAngle, avenueBend, envelope, placeLandmarks, fillScanDistrict } from './districts.js';
 // 精度三层：近处（立面真实凹凸、雨棚、设备）、中景（体块退台 + 平面立面）、远景（体块与轮廓）
 import * as THREE from 'three';
 import { assignDetail } from './city-lod.js';
@@ -79,7 +73,7 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
     uWin: { value: 1.2 }, uWinAA: { value: 1 }, uStreet: { value: 1 },
     uFogD: { value: 0.00036 }, uFogH: { value: 1 / 700 }, uFogC: { value: new THREE.Color(0.009, 0.014, 0.016) },
     uSkyZen: { value: new THREE.Color(0.002, 0.004, 0.007) }, uSkyHor: { value: new THREE.Color(0.012, 0.019, 0.022) }, uSkyGlow: { value: new THREE.Color(0.03, 0.034, 0.03) },
-    uMoon: { value: new THREE.Vector3(0.35, 0.5, -0.79).normalize() },
+    uMoon: { value: new THREE.Vector3(-0.51, 0.41, -0.83).normalize() },
     uLM: { value: null }, uLMScale: { value: 0.5 / LMR }, uPx: { value: pixelRatio },
   };
   const { mat, lineMat, lampMat, carMat, skyMat, curtainMat } = makeCityMaterials({ U, msaa });
@@ -96,21 +90,20 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
   // 放射大道：从第 from 圈开始往外，方向随半径缓缓摆动
   const radials = [];
   for (let i = 0; i < 7; i++) radials.push({ a0: ((i + rnd(-0.22, 0.22)) / 7) * TAU, amp: rnd(0.05, 0.13) * (R() < 0.5 ? -1 : 1), ph: rnd(0, TAU), from: 0, w: 34 });
+  const boulevard = radials[6];
+  Object.assign(boulevard, { a0: TAU + avenueAngle, w: 46 });
   radials.sort((a, b) => a.a0 - b.a0);
   const between = (from, w) => { const base = radials.slice().sort((a, b) => a.a0 - b.a0), add = []; base.forEach((a, i) => { const b = base[(i + 1) % base.length], span = (((b.a0 - a.a0) % TAU) + TAU) % TAU || TAU; add.push({ a0: a.a0 + span * rnd(0.42, 0.58), amp: rnd(0.03, 0.1) * (R() < 0.5 ? -1 : 1), ph: rnd(0, TAU), from, w }); }); radials.push(...add); };
   between(2, 28); between(4, 24);
-  const radA = (rd, r) => rd.a0 + rd.amp * Math.sin(r / 900 + rd.ph);
+  const radA = (rd, r) => rd.a0 + (rd === boulevard ? avenueBend(r) : rd.amp * Math.sin(r / 900 + rd.ph));
   const wrap = (a) => ((a % TAU) + TAU) % TAU;
 
-  // ---------- 高度场：一个平缓的穹顶，加几处很轻的次中心。没有尖峰 ----------
-  const SUB = Array.from({ length: 5 }, () => { const a = rnd(0, TAU), r = rnd(800, 1700); return [Math.cos(a) * r, Math.sin(a) * r, rnd(26, 46), rnd(260, 380)]; });
-  const nz2 = (x, z) => Math.sin(x * 0.0041 + 1.3) * Math.cos(z * 0.0037 - 0.7) * 0.5 + Math.sin(x * 0.011 - z * 0.009) * 0.3;
   const DOME = gen.dome ?? 1, PARK = gen.park ?? 0.07;
-  const Hf = (x, z) => { const r2 = x * x + z * z; let h = 16 + 132 * DOME * Math.exp(-r2 / (2 * 620 * 620)) + 64 * Math.exp(-r2 / (2 * 2400 * 2400)) + 7 * nz2(x, z); for (const [cx, cz, a, s] of SUB) h += a * Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (2 * s * s)); return h; };
-  const HMAX = Math.min(gen.hmax ?? 236, HOME.floorY - 60); // 「家」塔以外，任何一栋楼都不超过这个高度（也总比房间低 60 米）
+  const Hf = (x,z) => envelope(x,z,DOME);
+  const HMAX = Math.min(gen.hmax ?? 290, HOME.floorY - 60); // 「家」塔以外，任何一栋楼都不超过这个高度（也总比房间低 60 米）
 
   // ---------- 街区：每一片（两圈环路、两条大道之间）是一张自己朝向的小网格 ----------
-  const lots = [], blocks = [], parks = [], infill = [];
+  const lots = [], blocks = [], parkSites = [], infill = [];
   const architecture = gen.architecture ?? 1, roof = gen.roof ?? 1;
   // 窄地块和特殊楼型用自己的随机序列，改屋面细节不应让整条路上的楼换位置。
   const plotR = rng(703231);
@@ -118,10 +111,9 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
   function cutBlock(bw, bd, ang, ox, oz, dist) {
     const cs = Math.cos(ang), sn = Math.sin(ang), h0 = Hf(ox, oz), far = dist > MID + 500, out = [];
     const row = (z0, dd, minW, maxW) => { let x = -bw / 2; while (x < bw / 2 - 1) { let w = Math.min(rnd(minW, maxW), bw / 2 - x); if (bw / 2 - (x + w) < minW * 0.7) w = bw / 2 - x; out.push([x + w / 2, z0, w, dd]); x += w; } };
-    if (far) { if (R() < 0.45) out.push([0, 0, bw, bd]); else { row(-bd / 4, bd / 2, bw * 0.4, bw); row(bd / 4, bd / 2, bw * 0.4, bw); } }
+    if (far || h0 < 55) { if (R() < 0.45) out.push([0, 0, bw, bd]); else { row(-bd / 4, bd / 2, bw * 0.4, bw); row(bd / 4, bd / 2, bw * 0.4, bw); } }
     else if (h0 > 120 && R() < 0.7) { if (R() < 0.45) out.push([0, 0, bw, bd]); else row(0, bd, bw * 0.45, bw * 0.6); }
-    else if (h0 > 55) { const k = R(); if (k < 0.18) out.push([0, 0, bw, bd]); else if (k < 0.55) row(0, bd, 24, 52); else { row(-bd / 4, bd / 2, 18, 44); row(bd / 4, bd / 2, 18, 44); } }
-    else { row(-bd / 4, bd / 2, 13, 30); row(bd / 4, bd / 2, 13, 30); }
+    else { const k = R(); if (k < 0.18) out.push([0, 0, bw, bd]); else if (k < 0.55) row(0, bd, 24, 52); else { row(-bd / 4, bd / 2, 18, 44); row(bd / 4, bd / 2, 18, 44); } }
     for (const [lx, lz, w, d] of out) lots.push({ x: ox + lx * cs - lz * sn, z: oz + lx * sn + lz * cs, w, d, ang });
   }
   const BLK = [[60, 42, 13], [76, 50, 14], [90, 56, 14], [104, 62, 15], [122, 70, 16], [142, 82, 16]]; // 每一圈的街区：长、深、街宽
@@ -131,7 +123,7 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
     act.forEach((ra, i) => {
       const rb = act[(i + 1) % act.length];
       const spanAt = (r) => wrap(radA(rb, r) - radA(ra, r)) || TAU, thc = radA(ra, rm) + spanAt(rm) / 2;
-      const isPark = b >= 1 && b <= 4 && R() < PARK;
+      const isPark = b >= 1 && b <= 4 && R() < PARK && Hf(Math.cos(thc)*rm, Math.sin(thc)*rm)<78;
       const [bw0, bd0, st0] = BLK[Math.min(b, BLK.length - 1)], k = rnd(0.86, 1.18), bw = bw0 * k, bd = bd0 * rnd(0.88, 1.16), st = st0;
       // 大多数街区顺着放射方向（街道要么指向中心、要么绕着它），三成转一个自己的角度
       const ang = thc + Math.PI / 2 + (R() < 0.3 ? rnd(-0.6, 0.6) : rnd(-0.07, 0.07));
@@ -143,7 +135,7 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
         const d = wrap(th - radA(ra, r)), sp = spanAt(r);
         return sp < Math.PI && d > (ra.w / 2 + pad) / r && d < sp - (rb.w / 2 + pad) / r;
       };
-      if (isPark) { parks.push({ inside, cx, cz, r: rm }); return; }
+      if (isPark) { parkSites.push({ inside, cx, cz, ang, r: rm }); return; }
       const ext = Math.max(RING0[b + 1] - RING0[b], Math.min(1.6, spanAt(RING0[b + 1])) * RING0[b + 1]) * 0.75 + 200, ni = Math.ceil(ext / (bw + st)), nj = Math.ceil(ext / (bd + st));
       const ox = rnd(0, bw), oz = rnd(0, bd);
       for (let p = -ni; p <= ni; p++) for (let q = -nj; q <= nj; q++) {
@@ -191,7 +183,7 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
   const jobs = [{ type: 'home', x: HOME.x, z: HOME.z, w: 78, d: 72, h: HOME.floorY, ang: 0, hero: true, r: 0 }];
   for (const l of lots) {
     const r = Math.hypot(l.x, l.z), inset = rnd(0.4, 2.2), w = l.w - inset * 2, d = l.d - inset * 2; if (w < 7 || d < 7) continue;
-    let h = Hf(l.x, l.z) * (R() < 0.16 ? rnd(0.22, 0.5) : rnd(0.5, 1.28)); // 六分之一是矮的：老楼、裙房、空出来的天
+    let h = Hf(l.x, l.z) * (R() < 0.16 ? rnd(0.22, 0.5) : rnd(0.53, 1.08)); // 六分之一是矮的：老楼、裙房、空出来的天
     h = Math.max(8, Math.min(h, Math.min(w, d) * 7.5, HMAX));
     let type = chooseType(r, w, d, h);
     if (r < 1530 && h > 73 && Math.min(w, d) > 26) {
@@ -203,6 +195,8 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
         type = residential ? 'loggia' : h > 118 && choice < 0.285 ? 'exchange' : 'forum';
       }
     }
+    // 中庭前保留低层裙房，让天桥下的空隙可见。
+    if (Math.hypot(l.x+97,l.z+173)<39) { h=Math.min(h,91); type='forum'; }
     let ang = l.ang; if (w < d && (type === 'slab' || type === 'hsbc' || type === 'twin' || type === 'blade' || type in landmarks)) ang += Math.PI / 2;
     const sw = ang !== l.ang;
     jobs.push({ type, x: l.x, z: l.z, w: sw ? d : w, d: sw ? w : d, h, ang, r });
@@ -212,9 +206,16 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
     const type = plotR() < 0.47 ? 'loft' : 'midrise';
     jobs.push({ ...l, w: l.w - 2.4, d: l.d - 2.4, h, type, minor: true });
   }
-  assignDetail(jobs, low, gen);
+  if (architecture > 0) placeLandmarks(jobs,HMAX,DOME);
   jobs.sort((a, b) => a.r - b.r);
   jobs.forEach((j, i) => { j.id = i + 1; });
+
+  // 先固定既有楼栋的种子，再补入两个街区，避免其他立面、屋顶和灯光重新抽样。
+  const parks = [];
+  for (const p of parkSites) {
+    if (!fillScanDistrict(p, blocks, jobs, HMAX, rng(Math.round(p.r)*317))) parks.push(p);
+  }
+  assignDetail(jobs, low, gen);
 
   const routes = new Map();
   let edgeCount = 0;
@@ -403,7 +404,7 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
     // 镜头挪半个像素，两层谁在上面就换一次，整条大街一亮一暗。压低几十厘米没用，
     // 要按深度缓冲的刻度把地面往后推：polygonOffset 的单位就是那个刻度，远近都管用。Direct：城市 · 地面让路
     groundMat = mat.clone(); groundMat.uniforms = mat.uniforms; ground.material = groundMat; setGroundPush();
-    const streets = addMesh(buildStreets(arterials, gen.roadMark ?? 1, low)); streets.userData.streets = true;
+    const streets = addMesh(buildStreets(arterials, gen.roadMark ?? 1, low, gen.traffic)); streets.userData.streets = true;
     for (const [k, g] of chunks) { addMesh(g); addLines(lineChunks.get(k)); }
     chunks.clear(); lineChunks.clear();
     // 路灯、障碍灯
@@ -432,7 +433,7 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
   setTimeout(work, 0);
 
   // 天空、光幕（扫描波的波前）
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), skyMat); sky.frustumCulled = false; sky.renderOrder = -10; group.add(sky);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), skyMat); sky.frustumCulled = false; sky.renderOrder = 10; group.add(sky);
   const curtain = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 192, 1, true).translate(0, 0.5, 0), curtainMat); curtain.frustumCulled = false; curtain.renderOrder = 5; group.add(curtain);
 
   // 波走过以后，整块已经删干净的网格和线框就不再画了

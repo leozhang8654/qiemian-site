@@ -1,4 +1,4 @@
-// 「家」和三种市中心建筑。所有尺寸为米，沿同一栋楼的局部坐标构造。
+// 「家」和五种市中心建筑。所有尺寸为米，沿同一栋楼的局部坐标构造。
 // 受力构件、檐口、检修层独立建模，主体仍经 tier 取样，和相邻建筑共用扫描波与点云。
 import { MAT, edges, shp, style, tier } from './citygeo.js';
 
@@ -26,7 +26,7 @@ function reeds(g, edge, y0, y1, count, width, depth, mat, grouped = false) {
     const at = (l, k) => [A[0] + t[0] * (u + l) + n[0] * k, A[1] + t[1] * (u + l) + n[1] * k];
     const a = at(-width * 0.5, -0.06), b = at(0, d), c = at(width * 0.5, -0.06);
     g.wall(a, b, y0, y1, n, 0, mat, 1, 0.64, 1);
-    g.wall(b, c, y0, y1, n, 0, MAT.METAL, 1, 0.65, 1);
+    g.wall(b, c, y0, y1, n, 0, mat===MAT.FLUTE ? MAT.FLUTE : MAT.METAL, 1, 0.65, 1);
     g.poly([a,b,c], y1, true, MAT.METAL, 2);
   }
 }
@@ -51,7 +51,7 @@ export function buildHome(g, ctx, home) {
 
   // 五层退台。长边是成束的遮阳片和落地幕墙，斜角是贯通的石肋。
   let y = 26;
-  for (const [width, depth, end] of [[60,56,0.3],[52,48,0.5],[43,39,0.68],[34,30,0.82],[25,22,0.92]]) {
+  for (const [width, depth, end] of [[65,60,0.3],[61,55,0.5],[53,46,0.68],[44,37,0.82],[32,28,0.92]]) {
     const top = end * h, outline = shp.cham(width, depth, depth * 0.16);
     const shaft = style('curtain', { bay: 1.65, fh: 3.9, pw: 0.18, bh: 0.46 });
     tier(g, ctx, outline, y, top - 2.4, shaft, { parapet: 0 });
@@ -60,8 +60,26 @@ export function buildHome(g, ctx, home) {
     faces.forEach((e, i) => {
       const corner = i % 2;
       const num = corner ? 3 : 1 + 3 * Math.max(2, Math.round(e.L / 6));
-      reeds(g, e, y, top + (corner ? 1.4 : 0.2), num, corner ? 0.75 : 0.34, corner ? 1.04 : 0.78, MAT.STONE, !corner);
+      reeds(g, e, y, top + (corner ? 1.4 : 0.2), num, corner ? 1.26 : 0.34, corner ? 1.74 : 0.78, corner ? MAT.FLUTE : MAT.STONE, !corner);
     });
+    for (const e of faces) {
+      if (e.L>12) g.wall(e.A,e.B,top-2.25,top-1.74,e.n,-.46,MAT.SOFFIT,2);
+    }
+    // 两两成束的巨柱向上穿过避难层。内侧石材在每个退台处接住向上的洗墙光。
+    for(const {A,t,n,L} of faces) {
+      if(L<12) continue;
+      for(const side of [-1,1]) {
+        const u=L*(.5+side*.28);
+        const at=k=>[A[0]+(u+k)*t[0],A[1]+(u+k)*t[1]];
+        const a=at(-1.22), b=at(1.22);
+        g.wall(a,b,y,top+1.6,n,1.14,MAT.DARK,1);
+        g.wall(at(-.64),at(.64),y,top+.83,n,1.16,MAT.FLUTE,1,.32,1.);
+        for(const v of [a,b]) {
+          const q=[v[0]+n[0]*1.16,v[1]+n[1]*1.16];
+          g.wall(v,q,y,top+1.6,t,0,MAT.METAL,1);
+        }
+      }
+    }
     cornice(g, outline, top - 2.65, 0.38, 0.56);
     cornice(g, outline, top - 0.56, 0.56, 0.64, MAT.STONE);
     rail(g, shp.inset(outline, 0.82), top);
@@ -218,4 +236,70 @@ function forum(g, ctx, w, d, h) {
   return h;
 }
 
-export const landmarks = { exchange, loggia, forum };
+
+
+// 两片错高的办公翼在空中门厅相接。回折玻璃将天空分成两种亮度，
+// 两翼之间的竖缝、连廊和退进去的设备间在扫描时仍各有自己的轮廓。
+function fold(g,ctx,w,d,h) {
+  const base = shp.cham(w,d,3), ph=18;
+  tier(g,ctx,base,0,ph,style('grid',{bay:4}),{base:{h:8}});
+  cornice(g,base,ph-1,1,1.35);
+  for (const s of [-1,1]) {
+    const cap = s>0 ? h : .83*h;
+    const pane = shp.move(shp.cham(w*.422,d*.73,Math.min(w,d)*.085),s*w*.245,s*d*.09);
+    tier(g,ctx,pane,ph,cap-6,style('curtain',{bay:2.3,fh:4.15}),{parapet:0});
+    tier(g,ctx,shp.inset(pane,1),cap-6,cap,style('louver'),{parapet:0});
+    if (ctx.lod===0 && ctx.roof>0) {
+      const x=s*w*.245,z=s*d*.09;
+      g.box(x,cap,z,w*.25,2.4,d*.36,MAT.DARK,2);
+      for(const k of [-1,0,1]) {
+        g.cyl(x,z+k*d*.112,cap+2.4,cap+3.3,1.48,1.32,10,MAT.METAL,3);
+      }
+      g.cyl(x-1,z,cap+2.4,cap+10,.23,.09,5,MAT.METAL,3);
+    }
+    if (ctx.lod<2) {
+      for (const e of edges(pane)) {
+        if(e.L<7) continue;
+        reeds(g,e,ph,cap+1.2,1+Math.round(e.L/5.5),.68,1.02,MAT.PANEL);
+        g.wall(e.A,e.B,cap-6.5,cap-5.8,e.n,.1,MAT.SOFFIT,2);
+      }
+      cornice(g,pane,cap-7,.48,.69);
+      if (ctx.lod===0) rail(g,shp.inset(pane,1.35),cap);
+    }
+  }
+  for (const y of [.32*h,.69*h]) {
+    const span=shp.rect(w*.27,d*.46);
+    tier(g,ctx,span,y,y+10,style('grid',{bay:2.5}),{under:true,parapet:0});
+    cornice(g,span,y,.51,.48);
+  }
+  return h;
+}
+// 中庭大厦，两座梯井在顶层桁架下留出透空的门洞。天桥底部可看见玻璃大厅。
+function atrium(g,ctx,w,d,h) {
+  const podium=shp.cham(w,d,3), y0=h*.29, y1=h-34;
+  tier(g,ctx,podium,0,y0,style('ribbon'),{base:{h:8}});
+  for (const side of [-1,1]) {
+    const leg=shp.move(shp.cham(.316*w,d*.86,2),side*.32*w,0);
+    tier(g,ctx,leg,y0,y1,style('fins',{bay:2.05}),{parapet:0});
+    for(const e of edges(leg)) {
+      if(e.L<7) continue;
+      reeds(g,e,y0,y1,1+Math.round(e.L/4.6),.58,.95,MAT.METAL);
+      g.wall(e.A,e.B,y1-1.7,y1-.6,e.n,.25,MAT.SOFFIT,2);
+    }
+  }
+  const bridge=shp.cham(.98*w,.93*d,2);
+  tier(g,ctx,bridge,y1,h-5,style('curtain',{bay:2.4}),{under:true,parapet:0});
+  tier(g,ctx,shp.inset(bridge,2.1),h-5,h,style('louver'),{parapet:0});
+  for(const {A,t,n,L} of edges(bridge)) {
+    const steps=Math.round(L/12);
+    for(let i=0;i<steps;i++) {
+      const a=L*i/steps,b=L*(i+1)/steps;
+      g.brace(A,t,n,a,i%2? h-5:y1,b,i%2? y1:h-5,1.15,.05,.94,MAT.TILE,1);
+    }
+  }
+  cornice(g,bridge,y1,.85,1.4);
+  cornice(g,bridge,h-5,.62,1.1);
+  return h;
+}
+
+export const landmarks = { exchange, loggia, forum, fold, atrium };

@@ -10,6 +10,23 @@ vec3 streetSurface(float id, float width, float across, float along, float ao, v
   float concrete = id == 10. ? .068 : id == 11. ? .135 : id == 12. ? .092 : .038;
   float variation = .75 + .5*vn2(vWP.xz*.069);
   vec3 sky = vec3(.075,.11,.16), pool = lamp*lit*lm.r;
+  if(width==48.){
+    // 车厢的外壳沿曲线展开，里程坐标控制两列车，时间冻结时列车也会静止。
+    float phase=mod(along-sign(across)*uTime*18.+(across<0.?30.:200.),920.);
+    if(phase>119. || mod(phase,20.)>19.5) discard;
+    float pane=1.-smoothstep(.84,1.,abs(mod(phase,2.45)-1.22));
+    float stripe=smoothstep(17.,17.35,vWP.y)*(1.-smoothstep(18.7,19.,vWP.y));
+    float nose=1.-smoothstep(0.,2.,min(phase,119.-phase));
+    return vec3(.075,.12,.13)*ao + lit*(vec3(.8,.97,.82)*stripe*pane + vec3(.92,.65,.39)*nose);
+  }
+  if(width==47.){
+    float x=abs(across);
+    float nearRail=1.-smoothstep(.08,.32,abs(abs(x-2.5)-.72));
+    float marker=step(.94,fract(along/16.));
+    vec3 track=vec3(.017,.029,.03)*ao + sky*nearRail*.6;
+    if(ao>.5 && ao<.75) track+=lit*vec3(.69,.84,.68)*(.32+.85*marker);
+    return track;
+  }
   if(id != 9. || width < 2.){
     if(id == 10. && width == 1.){
       float foliage = .46 + .82*vn2(vWP.xz*1.35);
@@ -21,7 +38,7 @@ vec3 streetSurface(float id, float width, float across, float along, float ao, v
   }
   float x = abs(across), px = max(fwidth(across), .025), py = max(fwidth(along), .025);
   float lanes = width >= 28. ? 3. : 2.;
-  float island = width >= 30. ? 1.55 : .85;
+  float island = width>40.?6.1:width >= 30. ? 1.55 : .85;
   float lane = width >= 30. ? 3.62 : 3.38;
   float edge = island + lane*lanes;
   float ix = smoothstep(-py*.5, py*.5, along);
@@ -42,7 +59,16 @@ vec3 streetSurface(float id, float width, float across, float along, float ao, v
   vec3 mark = vec3(.62,.65,.63)*(lanePaint*smoothstep(4., 7., along) + crossing*(1.-verge)*(1.-median));
   mark += vec3(.86,.54,.2)*inside;
   mark *= 2.*ao*ix*(1. - smoothstep(2.1, 6., px));
-  return surface*(sky + pool*2.2)*variation + mark*(sky + pool*1.85) + pool*lm.r*.03;
+  // 路灯在潮湿的车辙上拉长，顺逆向车道分别接住尾灯和前灯。
+  vec3 wet=vec3(0.);
+  if(width>=28.){
+    float bright=width>40.?1.:.29;
+    float laneK=exp(-track*track*12.)*(1.-median)*(1.-verge);
+    float streak=.14+pow(vn2(vec2(floor(withinLane),length(vWP.xz)*.034)),3.);
+    vec3 traffic=across>0.?vec3(.92,1.,.89):vec3(1.,.21,.054);
+    wet=bright*(pool*.31+lit*traffic*streak*laneK*.65);
+  }
+  return wet + surface*(sky + pool*2.2)*variation + mark*(sky + pool*1.85) + pool*lm.r*.03;
 }
 `;
 
@@ -127,7 +153,7 @@ function centerline({ nodes, loop, w }) {
     if (next) spans.push((c.s + c.cut + next.s - next.cut)/2);
   });
   const sections = spans.sort((a,b) => a-b).map(at);
-  const lanes = w >= 28 ? 3 : 2, island = w >= 30 ? 1.55 : .85, lane = w >= 30 ? 3.62 : 3.38;
+  const lanes = w >= 28 ? 3 : 2, island = w>40 ? 6.1 : w >= 30 ? 1.55 : .85, lane = w >= 30 ? 3.62 : 3.38;
   const edge = island + lanes*lane;
   // 两侧路灯错开，按全程里程布灯，不在每段接缝重新排队。
   const lights = [];
@@ -138,10 +164,11 @@ function centerline({ nodes, loop, w }) {
   return { pts, w, loop, at, end, sections, lanes, lane, edge, island, lights };
 }
 
-export function buildStreets(roads, marks, low) {
+export function buildStreets(roads, marks, low, traffic=1) {
   const g = new GB(low ? 65536 : 131072), R = rng(1177);
   const reach = low ? 740 : 1450, up = [0, 1, 0];
   for (const { sections, w, loop, edge, island, lights, end, at } of roads) {
+    if(w===46) viaduct(g,at,end,traffic);
     const y = loop ? .04 : .08;
     for (let i = 1; i < sections.length; i++) {
       const a = sections[i-1], b = sections[i];
@@ -193,4 +220,59 @@ export function buildStreets(roads, marks, low) {
     }
   }
   return g;
+}
+
+// 主街中央的双线高架，线路沿道路的实际里程弯曲。桥墩避开平交路口。
+// style=47 表示轨道，aUV.y 是连续里程，桥面、列车窗和桥墩随街道一起退场。
+function viaduct(g,at,end,traffic) {
+  const startVertex=g.vc;
+  const deck=16, span=32, half=5.3;
+  const sections=[];
+  for(let s=26;s<Math.min(end,3150);s+=8) sections.push(at(s));
+  for(let i=1;i<sections.length;i++) {
+    const a=sections[i-1], b=sections[i];
+    const beam=(x,y,u,v,shade,kind=47)=>{
+      const start=g.vc;
+      g.quad(a.pt(x,y),a.pt(u,v),b.pt(u,v),b.pt(x,y),null,MAT.ROAD,0,shade,[x,u,u,x],kind);
+      for(let k=start;k<g.vc;k++) g.U[2*k+1]=Math.round(10*(k<start+2?a.s:b.s));
+    };
+    beam(-half,deck,half,deck,1);
+    for(const dir of [-1,1]) {
+      const x=dir*half;
+      if (traffic>0) {
+        const left=dir*.97, right=dir*4.03;
+        beam(left,16.45,left,19.6,.63,48);
+        beam(right,16.45,right,19.6,.63,48);
+        beam(left,19.6,right,19.6,1,48);
+      }
+      beam(x,deck,x,deck+1,.65);
+      beam(x,deck,x*.69,deck-2.1,.31);
+      beam(x*.69,deck-2.1,0,deck-2.1,.18);
+      for(const offset of [1.78,3.23]) {
+        const r=dir*offset;
+        beam(r-.11,deck+.16,r+.11,deck+.16,.82);
+      }
+    }
+    if(a.d>=4 && i%(span/8)===1) {
+      g.box(a.x,0,a.z,2.05,deck-2,2.05,MAT.CURB,1);
+      g.box(a.x,deck-3.7,a.z,3.8,1.6,3.8,MAT.CURB,1);
+    }
+  }
+  // 广场边的终点站。两侧用成排立柱托住悬挑站棚。
+  for(let i=1;i<14;i++) {
+    const a=sections[i-1], b=sections[i];
+    for(const sign of [-1,1]) {
+      const e=sign*5.65, x=sign*9.4;
+      for (const h of [16.7,22.3]) {
+        g.quad(a.pt(e,h),a.pt(x,h),b.pt(x,h),b.pt(e,h),null,MAT.CURB,1);
+        g.quad(a.pt(x,h),a.pt(x,h-.62),b.pt(x,h-.62),b.pt(x,h),null,MAT.CURB,1);
+      }
+      const [u,,v]=a.pt(sign*7.3,0);
+      g.box(u,16.7,v,.58,5.6,.58,MAT.CURB,1);
+      const [px,,pz]=a.pt(sign*5.24,0);
+      g.box(px,0,pz,.92,16.7,.92,MAT.CURB,1);
+    }
+  }
+  // 包含桥墩和站台。扫描时整条线一起消隐，地面道路仍可见。
+  for(let k=startVertex;k<g.vc;k++) if(g.A[4*k+2]===MAT.CURB) g.A[4*k+3]=49;
 }

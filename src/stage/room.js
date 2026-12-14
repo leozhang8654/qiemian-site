@@ -204,8 +204,8 @@ export function buildRoom({ figure, figPos, figRot, mirror = true }) {
       key.intensity = KEY * k * lv.key; cove.intensity = COVE * k * lv.cove; sky.intensity = SKY * lv.sky * (0.25 + 0.75 * k); rim.intensity = RIM * lv.rim * k; niche.intensity = NICHE * k * lv.niche;
       strip.color.setRGB(1, 0.62, 0.34).multiplyScalar(2.2 * k); bulb.material.color.setRGB(1, 0.74, 0.46).multiplyScalar(4.5 * k);
       if (refl) refl.visible = dist < 45 && k > 0.02;
-      // 远看时塔顶的一团暖光。默认关掉（不加额外的光源）；房间自己的灯从窗里看得见
-      halo.material.opacity = haloK * k * Math.min(1, Math.max(0, (dist - 200) / 700)) * 0.5; halo.scale.setScalar(15 + Math.min(dist, 900) * 0.014); halo.visible = haloK > 0.001;
+      // 远看时只留房间尺度的暖光，扫描出发时跟着室内一起熄灭
+      halo.material.opacity = haloK * k * Math.min(1, Math.max(0, (dist - 200) / 700)) * 0.5; halo.scale.setScalar(9 + Math.min(dist, 900) * 0.009); halo.visible = haloK > 0.001;
     },
     lights,
   };

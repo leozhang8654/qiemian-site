@@ -4,13 +4,13 @@
 
 ![夜间主街与塔顶房间](public/img/still-city.jpg)
 
-[打开已发布的网站](https://leozhang8654.github.io/qiemian-site/) · [城市主镜头](https://leozhang8654.github.io/qiemian-site/?t=0.325) · [查看扫描中的街区](https://leozhang8654.github.io/qiemian-site/?t=0.51)
+[打开已发布的网站](https://leozhang8654.github.io/qiemian-site/) · [城市主镜头](https://leozhang8654.github.io/qiemian-site/?t=0.325) · [查看扫描中的街区](https://leozhang8654.github.io/qiemian-site/?t=0.51) · [八片剖面](https://leozhang8654.github.io/qiemian-site/?t=1)
 
 ## 本地运行
 
 使用 Node.js 22，运行 `npm ci` 和 `npm run dev`。使用 `npm run direct` 打开本地编辑面板，使用 `node --test` 运行测试，使用 `npm run build` 构建静态网站。可通过 `npm run preview` 预览构建结果。
 
-滚动可控制播放与倒放，数字键 1–5 跳至对应章节。结尾可点选切片或编号，按 Esc 放回。系统设置减弱动态效果或使用 `?motion=reduce` 时关闭镜头阻尼和环境动画。
+滚动可控制播放与倒放，数字键 1–5 跳至对应章节。从玻璃落下到八片展开约需滚动 2.17 屏。结尾可点选切片或编号，按 Esc 放回。系统设置减弱动态效果或使用 `?motion=reduce` 时关闭镜头阻尼和环境动画。
 
 | 剧情时间 | 画面 |
 | --- | --- |
@@ -29,15 +29,15 @@
 
 | 默认画质 | 建筑 | 参与重构的轮廓线段 | 窗格采样点 |
 | --- | ---: | ---: | ---: |
-| 高 | 5,168 | 130,714 | 245,093 |
-| 低 | 3,185 | 91,399 | 67,726 |
+| 高 | 5,168 | 130,782 | 245,242 |
+| 低 | 3,185 | 91,439 | 67,771 |
 
 ![扫描后的城市轮廓](public/img/still-scan.jpg)
 
 ## 实现
 
 - `src/stage/districts.js` 组织主街视廊、低层街区与塔楼组团。主镜头位于 205 米高处，垂直视角 25°，扫描后升高。
-- `src/stage/architecture.js` 的退台主塔、双翼楼与空中连桥沿用楼层和窗格采样。`streets.js` 使双线高架、车流与路面反光共用一条中线。
+- `src/stage/architecture.js` 的退台主塔、内收的玻璃顶层、双翼楼与空中连桥沿用楼层和窗格采样。`streets.js` 使双线高架、车流与路面反光共用一条中线。
 - `src/stage/atmosphere.js` 将云隙、远城和两层高度雾叠入夜景。扫描后，夜景渐隐，真实建筑的轮廓继续重组。
 - `src/stage/city-lod.js` 沿摄影轨迹估算建筑在画面中的尺寸，把精细几何优先分配给近景。远处保留天际线和立面明暗。
 - `src/stage/contours.js` 计算坐姿网格与水平面的交线，每条城市边对应一段剖线。建筑和窗格共用离场轨迹。

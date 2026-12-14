@@ -1,4 +1,4 @@
-// 「家」和五种市中心建筑。所有尺寸为米，沿同一栋楼的局部坐标构造。
+// 「家」和六种市中心建筑。所有尺寸为米，沿同一栋楼的局部坐标构造。
 // 受力构件、檐口、检修层独立建模，主体仍经 tier 取样，和相邻建筑共用扫描波与点云。
 import { MAT, edges, shp, style, tier } from './citygeo.js';
 
@@ -302,4 +302,18 @@ function atrium(g,ctx,w,d,h) {
   return h;
 }
 
-export const landmarks = { exchange, loggia, forum, fold, atrium };
+// 幕墙塔楼的玻璃顶层从露台退进，百叶设备间再内收一层。
+function terrace(g, ctx, w, d, h) {
+  const base = shp.rect(w, d), shoulder = h * .87;
+  const crown = shp.rect(w * .79, d * .75, 0, d * .055);
+  tier(g, ctx, base, 0, shoulder, style('curtain'), { base: { h: 7 }, parapet: 1 });
+  tier(g, ctx, crown, shoulder, h - 5, style('fins', { bay: 2.1 }), { parapet: 0 });
+  tier(g, ctx, shp.rect(w * .52, d * .48), h - 5, h, style('louver'), { parapet: 0 });
+  if (ctx.lod < 2) {
+    cornice(g, base, shoulder - .6, .6, .68);
+    cornice(g, crown, h - 5.6, .6, .52);
+  }
+  return h;
+}
+
+export const landmarks = { terrace, exchange, loggia, forum, fold, atrium };

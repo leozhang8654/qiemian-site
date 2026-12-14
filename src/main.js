@@ -127,7 +127,7 @@ function onSlices({ show, pos, hover, focus, ids }) {
   labelEls.forEach((el) => { const i = +el.dataset.i; el.style.transform = `translate(${pos[i].x.toFixed(1)}px,${pos[i].y.toFixed(1)}px)`; el.classList.toggle('is-hot', i === hover || i === focus); });
 }
 function onSelect(i) {
-  labelEls.forEach((b,k) => b.setAttribute('aria-pressed',String(i === k)));
+  labelEls.forEach(b => b.setAttribute('aria-pressed',String(i === +b.dataset.i)));
   focusNow = i; sliceNote.classList.toggle('is-on', i >= 0); end.classList.toggle('is-on', i < 0 && cur > 0.985);
   if (i >= 0) { const k = (P?.giant.shown || []).indexOf(i) + 1 || i + 1, el = $('sliceNo'); el.dataset.copy = `slice.${k}`; writeText(el, copy(el.dataset.copy, String(k).padStart(2, '0'))); }
 }

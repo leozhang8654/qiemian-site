@@ -28,7 +28,7 @@ test('地标选址避开主楼、零碎地块和视廊，保留限高和真实�
 });
 
 test('新地标在三档细节下都有轮廓边与窗格采样，全部顶点有限', () => {
-  for(const type of ['fold','atrium']) for(const lod of [0,1,2]) {
+  for(const type of ['fold','atrium','terrace']) for(const lod of [0,1,2]) {
     let lines=0,points=0;
     const g=new GB();
     const ctx={lod,R:rng(123),roof:1,lines:{seg:()=>lines++},parts:{dens:1,add:()=>points++}};

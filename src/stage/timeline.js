@@ -29,18 +29,17 @@ export const lerp = (a, b, t) => a + (b - a) * t;
 export const sstep = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 // 在一段里走了多少（0…1），不做缓动
 export const within = (seg, t) => clamp01((t - seg[0]) / (seg[1] - seg[0]));
-export const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 export const easeOut = (x) => 1 - Math.pow(1 - x, 3);
 
-// 切开这一段里，前 CUT 是八块玻璃一块接一块落下（figure.js 的 layout），之后才拉开
+// 切开这一段里，前 CUT 是玻璃一块接一块落下（figure.js 的 layout），之后才拉开
 export const CUT = 0.62;
 
-// 滚动的快慢。大多数剧情时间，滚一样的距离走一样多；玻璃落下的那一段放慢 4 倍，
-// 每块玻璃大约要滚三分之一屏，才看得出它的分量。[从, 到, 倍数]，按时间先后排
+// 滚动的快慢。[从, 到, 倍数]，按时间先后排。仅改变切片两段的滚动距离。
+export const SLICE_PACE = { glass: 2.7, spread: 1.5 };
 const openAt = lerp(...SEG.slice, CUT);
 export const PACE = [
   [...SEG.exit, 1.93], [...SEG.city, 1.35], [...SEG.morph, 1.65],
-  [SEG.slice[0], openAt, 4], [openAt, SEG.slice[1], 2.2],
+  [SEG.slice[0], openAt, SLICE_PACE.glass], [openAt, SEG.slice[1], SLICE_PACE.spread],
 ];
 const cum = (t) => PACE.reduce((s, [a, b, k]) => s + (k - 1) * clamp01((t - a) / (b - a)) * (b - a), t);
 export let SCROLL_LEN = cum(1);                                     // 整条时间轴折合几份滚动（不放慢的话是 1）

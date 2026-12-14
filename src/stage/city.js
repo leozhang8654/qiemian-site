@@ -15,7 +15,7 @@ import { planStreets, buildStreets } from './streets.js';
 export const HOME = { x: 0, z: 0, floorY: 400, w: 12.8, d: 9.8, h: 3.5 };
 const TAU = Math.PI * 2;
 
-// ---------- 几种高层的楼型（普通楼型在 citygeo.js）。都不发光：轮廓靠退台、斜顶、设备层 ----------
+// ---------- 几种高层的楼型（普通楼型在 citygeo.js）。都不发光：轮廓靠退台、格栅、设备层 ----------
 // 渐收的八角塔：越往上越细，每段转一点，顶上一圈金属格栅
 TYPES.taper = (g, ctx, w, d, h) => {
   const st = style('curtain'), n = 7, r0 = Math.min(w, d) * 0.56;
@@ -28,17 +28,6 @@ TYPES.taper = (g, ctx, w, d, h) => {
 TYPES.tube = (g, ctx, w, d, h) => {
   const st = style('grid', { clad: MAT.DARK }), hw = w / 2, hd = d / 2, hs = [1, 0.88, 0.78, 0.68];
   [[-1, -1], [1, 1], [1, -1], [-1, 1]].forEach(([a, b], i) => tier(g, ctx, shp.rect(hw - 0.6, hd - 0.6, a * hw / 2, b * hd / 2), 0, h * hs[i], st, { base: i === 0 ? { h: 8 } : null, parapet: 1 }));
-  return h;
-};
-// 斜顶：玻璃塔身，顶部一刀斜切
-TYPES.wedge = (g, ctx, w, d, h) => {
-  const y0 = h * 0.86, x0 = -w / 2, x1 = w / 2, z0 = -d / 2, z1 = d / 2;
-  tier(g, ctx, shp.rect(w, d), 0, y0, style('curtain'), { base: { h: 7 }, noRoof: true, parapet: 0 });
-  g.quad([x0, y0, z0], [x1, y0, z0], [x1, h, z1], [x0, h, z1], [0, 1, -0.6], MAT.METAL, 0, 0.9);
-  g.bay = w / Math.round(w / 1.5); g.fh = (h - y0) / Math.max(1, Math.round((h - y0) / 4)); g.levelY = y0;
-  g.quad([x0, y0, z1], [x1, y0, z1], [x1, h, z1], [x0, h, z1], [0, 0, 1], MAT.GLASS, 0, 1, [0, w, w, 0], 2);
-  g.tri([x0, y0, z0], [x0, y0, z1], [x0, h, z1], [-1, 0, 0], MAT.METAL, 0, 0.9);
-  g.tri([x1, y0, z0], [x1, y0, z1], [x1, h, z1], [1, 0, 0], MAT.METAL, 0, 0.9);
   return h;
 };
 // 板楼：很薄的一片，半腰开一层空中花园
@@ -60,7 +49,7 @@ TYPES.stepped = (g, ctx, w, d, h) => {
 // 单独编排的楼型也使用同一套几何体、灯光和扫描规则。
 Object.assign(TYPES, landmarks);
 TYPES.home = (g, ctx) => buildHome(g, ctx, HOME);
-const PODIUM = new Set(['office', 'slab', 'hsbc', 'wedge', 'taper']);
+const PODIUM = new Set(['office', 'slab', 'hsbc', 'terrace', 'taper']);
 
 // gen：规划参数（Direct 的「城市的规划」）。hmax 除了「家」塔以外最高的楼（米）；dome 市中心隆起的高度（倍数）；park 一片街区是公园的机会
 export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudget = 400000, onProgress = () => {}, gen = {} }) {
@@ -173,7 +162,7 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
     if (h < 70) return outer ? W({ tokyo: 2, midrise: 3, hkres: 3, office: 1, loft: 1 }) : W({ midrise: 3, loft: 1.5, brutal: 1.2, office: 1.5, deco: 1.2, hkres: 1.5, capsule: m > 20 ? 0.4 : 0 });
     const big = m > 34;
     return W({ office: 2.6, slab: 1.5, deco: 1.4, hkres: outer ? 2.5 : 0.8, stepped: big ? 1.8 : 0, cylinder: m > 30 ? 0.7 : 0, hsbc: big ? 0.6 : 0, twin: w > 60 ? 0.5 : 0,
-      wedge: big && h > 110 ? 0.9 : 0, taper: m > 44 && h > 130 ? 0.8 : 0, blade: big && h > 120 ? 0.9 : 0, tube: m > 46 && h > 140 ? 0.7 : 0, prism: big && h > 130 ? 0.6 : 0, brutal: h < 110 ? 0.6 : 0 });
+      terrace: big && h > 110 ? 0.9 : 0, taper: m > 44 && h > 130 ? 0.8 : 0, blade: big && h > 120 ? 0.9 : 0, tube: m > 46 && h > 140 ? 0.7 : 0, prism: big && h > 130 ? 0.6 : 0, brutal: h < 110 ? 0.6 : 0 });
   }
 
   // ---------- 生成任务 ----------

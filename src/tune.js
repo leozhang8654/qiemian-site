@@ -1,3 +1,5 @@
+import { SLICE_PACE } from './stage/timeline.js';
+
 // Direct mode 里调的东西。默认值在这里；public/tune.json 只存改过的部分，
 // 打开页面时合并在默认值之上。tune.json 随网站一起发布。
 //   values  滑块、开关、颜色（键见 TUNE_DEFAULTS，面板的分组见 direct/schema.js）
@@ -21,12 +23,12 @@ export const TUNE_DEFAULTS = {
   // 巨人（城市重组成的那个人）
   giantKey: 1, giantGroove: 1, giantLit: 0, giantRim: 1, giantAO: 1, cutBack: 1,
   // 玻璃：一块块落下切开他
-  glassPace: 4, glassOverlap: 1.12, glassGravity: 2, glassDrop: 1, glassDip: 1, glassOrder: 0,
+  glassPace: SLICE_PACE.glass, glassOverlap: 1.12, glassGravity: 2, glassDrop: 1, glassDip: 1, glassOrder: 0,
   glassThick: 1, glassHeight: 1, glassEdge: 1, glassHot: 1, glassRefl: 1, glassTint: 1, glassLine: 1,
   shockSize: 1, shockBright: 0.53, shake: 0.8,
   // 点云和切片
   pointSize: 1, pointEnergy: .08, pointLift: 1, pointBend: 1, exitPace: 1.93, morphEase: .75, morphPace: 1.65,
-  sliceGap: 3.93, sliceShear: 1.55, sliceGlass: 1, dropFirst: true, inactiveDim: 0.18, cutLight: 1, spreadPace: 2.2,
+  sliceGap: 2.75, sliceShear: 1.22, sliceGlass: 1, dropFirst: true, inactiveDim: 0.18, cutLight: 1, spreadPace: SLICE_PACE.spread,
   // 切口里面：虚拟解剖（anatomy.js）。前四个即时生效，其余的烘在切口贴图里，改了自动重烘
   anatRelief: 2.4, anatSheen: 1, anatAmb: 0.26, anatEdge: 1,
   anatFiber: 1, anatCells: 1, anatIso: 1, anatJade: 0.55, anatFat: 1, anatBone: 1, anatVar: 0.18, anatWall: 1, anatGut: 1,

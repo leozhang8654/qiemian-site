@@ -12,7 +12,7 @@ import { bindContours } from './contours.js';
 import { buildPoints } from './points.js';
 import { buildRoom } from './room.js';
 import { makePost } from './post.js';
-import { SEG, CUT, chapterAt, clamp01, lerp, sstep, within, easeInOut, setPace } from './timeline.js';
+import { SEG, CUT, chapterAt, clamp01, lerp, sstep, within, setPace } from './timeline.js';
 
 const FIG_RY = Math.PI / 2;                       // 人朝东坐。镜头从头到尾都在他的左前方（东北）
 const FIG_POS = new THREE.Vector3(-4.4, 0, -1.2); // 人在房间里的位置（房间局部坐标）：靠着西面的玻璃，城市在他身后脚下
@@ -94,11 +94,11 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     [SEG.figure[1], GL(910, 285, 1160), GL(0, 296, 65), 30],
     // 玻璃落下时镜头几乎不动，只微微后退、抬高，让上方留出玻璃砸下来的空间；拉开以后才转到侧面
     [SEG.slice[0] + CUT * (SEG.slice[1] - SEG.slice[0]), GL(860, 345, 1330), GL(0, 318, 68), 32],
-    [0.942, GL(830, 418, 1490), GL(0, 300, 65), 32],
-    // 退远，同时收窄视角。压低九片之间的透视差，避免外侧切片遮住相邻切口。
-    [.951, GL(815, 499, 2190), GL(0, 296, 57), 24],
-    [SEG.slice[1], GL(795, 600, 3040), GL(0, 294, 48), 19.2],
-    [1.0, GL(770, 572, 3190), GL(0, 294, 45), 18.6],
+    [0.942, GL(830, 418, 1490), GL(-24, 300, 65), 32],
+    // 退远，同时收窄视角。压低各片之间的透视差，避免外侧切片遮住相邻切口。
+    [.951, GL(752, 499, 2190), GL(-32, 296, 57), 24],
+    [SEG.slice[1], GL(660, 578, 3040), GL(-34, 294, 48), 19.1],
+    [1.0, GL(632, 548, 3210), GL(-36, 294, 45), 18.3],
   ];
   let keys = [];
   function rebuildKeys() {
@@ -194,8 +194,8 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     giant.group.visible = mp > .35;
     shared.uReveal.value = mp >= 1 ? 1e9 : heightAt(mp);
     // 切开
-    // 先是十道玻璃一道道落下（cut），落完才拉开（after）；拉开时每一片带着夹住它的两块玻璃，切口亮起来
-    const cp = within(SEG.slice, t), cut = clamp01(cp / CUT), after = clamp01((cp - CUT) / (1 - CUT)), sep = easeInOut(after);
+    // 先是玻璃一道道落下（cut），落完才拉开（after）；拉开时每一片带着夹住它的两块玻璃，切口亮起来
+    const cp = within(SEG.slice, t), cut = clamp01(cp / CUT), after = clamp01((cp - CUT) / (1 - CUT)), sep = sstep(0, 1, after);
     giant.layout(sep * TN.sliceGap, sep * TN.sliceShear, cut, sstep(0, 0.45, after), lerp(1, Math.min(1, TN.sliceGlass), sstep(0.04, 0.4, after)));
     // 画面
     const inCity = sstep(SEG.exit[0], SEG.exit[1], t), inData = sstep(SEG.scan[0], SEG.scan[1], t);
@@ -258,7 +258,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     let fp = null, ft = null, moving = false, isolated = 0;
     giant.slabs.forEach((s, i) => {
       const tg = i === focus ? 1 : i === hover ? 0.12 : 0; const d = tg - s.hv;
-      if (Math.abs(d) > 0.0005) { s.hv += d * (reduce ? 1 : Math.min(1, dt * 5)); moving = true; }
+      if (Math.abs(d) > 0.0005) { s.hv += d * (reduce ? 1 : Math.min(1, dt * 6.5)); moving = true; }
       s.group.position.z = s.baseZ + s.hv * depth * 1.12;
       s.mat.uniforms.uHover.value = Math.min(1, s.hv * 6);
       const others = focus >= 0 ? focus : hover;
@@ -275,7 +275,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     giant.isolate(sstep(.14,.87,isolated));
     // 镜头：跟着时间轴，带一点阻尼和指针视差
     par.lerp(mouse.x > 5 || reduce ? v3b.set(0, 0, 0) : mouse, 1 - Math.exp(-dt*2.45));
-    const tp = fp || v3.copy(camPos), tt = ft || camTgt, k = snapNext || reduce ? 1 : 1-Math.exp(-dt*(fp || focusWas ? 4.35 : 21.4));
+    const tp = fp || v3.copy(camPos), tt = ft || camTgt, k = snapNext || reduce ? 1 : 1-Math.exp(-dt*(fp || focusWas ? 5.7 : 21.4));
     if (camera.position.distanceToSquared(tp) > 1e-7 || tgtNow.distanceToSquared(tt) > 1e-7) moving = true;
     camera.position.lerp(tp, k); tgtNow.lerp(tt, k); snapNext = false;
     if (!fp && focusWas && camera.position.distanceToSquared(tp) < 4) focusWas = false;
@@ -284,7 +284,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     camera.near = Math.min(12, Math.max(0.08, (dist - 9) * 0.035)); camera.far = 16000;
     const a = camera.aspect, f0 = (fp ? 30 : fovNow) * TN.fov;
     const open = override || fp ? 0 : sstep(SEG.slice[0]+CUT*(SEG.slice[1]-SEG.slice[0]),SEG.slice[1],T);
-    const width = lerp(1,1.52,open);
+    const width = lerp(1,1.38,open);
     // 抽出单片时改变焦距也改变物距。平滑取景高度，避免切换镜头时突然缩小。
     const tan = Math.tan(f0*Math.PI/360)*Math.max(1,width/a);
     const goal = tan*tp.distanceTo(tt);

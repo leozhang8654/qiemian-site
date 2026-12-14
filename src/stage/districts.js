@@ -36,9 +36,9 @@ export function envelope(x,z,dome=1) {
 // 从符合净宽的真实地块中择址，保留街道、灯光图、扫描和剖线的单一数据源。
 const spires = [
   [-135,157,289,'fold'], [-240,238,238,'taper'], [-60,-191,286,'atrium'],
-  [276,296,213,'tube'], [470,-348,212,'wedge'],
+  [276,296,213,'tube'], [470,-348,212,'terrace'],
   [815,212,250,'exchange'], [914,-224,254,'fold'],
-  [-964,-636,278,'blade'], [-1470,375,267,'fold'], [-735,814,247,'wedge'],
+  [-964,-636,278,'blade'], [-1470,375,267,'fold'], [-735,814,247,'terrace'],
 ];
 export function placeLandmarks(jobs,limit,dome) {
   const chosen = [];

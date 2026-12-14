@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BoxGeometry, BufferGeometry, Float32BufferAttribute } from 'three';
 import { assignDetail, CITY_TRACK } from '../src/stage/city-lod.js';
-import { CUT, PACE, SCROLL_LEN, SEG, scrollOf, setPace, storyOf } from '../src/stage/timeline.js';
+import { CUT, PACE, SLICE_PACE, SCROLL_LEN, SEG, scrollOf, setPace, storyOf } from '../src/stage/timeline.js';
 import { bindContours, FLIGHT } from '../src/stage/contours.js';
 
 function close(actual, expected, tolerance = 1e-10) {
@@ -32,7 +32,7 @@ test('调整节奏后，正滚与倒滚在分段边界及其两侧均可精确�
   const openAt = SEG.slice[0] + CUT*(SEG.slice[1]-SEG.slice[0]);
   const edges = [openAt, ...Object.values(SEG).flat()].flatMap(x => [x-1e-7, x, x+1e-7]);
   const times = [...new Set([...samples, ...edges])].filter(x => x >= 0 && x <= 1).sort((a,b) => a-b);
-  for (const [glass, morph, spread] of [[1,1,1], [4,1.65,2.2], [.8,2.5,4], [8,.75,1.3]]) {
+  for (const [glass, morph, spread] of [[SLICE_PACE.glass,1.65,SLICE_PACE.spread], [1,1,1], [4,1.65,2.2], [.8,2.5,4], [8,.75,1.3]]) {
     setPace(glass, morph, spread, morph+.2);
     const rate = (a, b) => (scrollOf(b)-scrollOf(a))*SCROLL_LEN/(b-a);
     close(rate(...SEG.exit), morph+.2);

@@ -1,0 +1,16 @@
+anatomy.bin — the virtual anatomy inside the cut faces of QIEMIAN
+
+This file is a derivative work of:
+  "Z-Anatomy - The libre 3D atlas of anatomy" by Gauthier Kervyn and Marcin Zielinski,
+  CC BY-SA 4.0, https://github.com/Z-Anatomy/Models-of-human-anatomy
+which is itself based on:
+  "BodyParts3D, (c) The Database Center for Life Science", CC BY-SA 2.1 Japan,
+  https://dbarchive.biosciencedbc.jp/en/bodyparts3d/
+
+Changes: structures selected and thinned, openings closed, heart chambers offset,
+fitted into the mannequin and posed with its skeleton, vessels and nerves stored as
+centre lines (tools/blender/anat_extract.py, anat_curves.py, build_anatomy.py).
+
+This file is licensed under the Creative Commons Attribution-ShareAlike 4.0
+International License: https://creativecommons.org/licenses/by-sa/4.0/
+The licence applies to this model file only, not to the site's code or other assets.

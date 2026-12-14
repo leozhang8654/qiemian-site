@@ -7,6 +7,7 @@ import { buildCity, HOME } from './city.js';
 import { cityTrack } from './city-lod.js';
 import { rng } from './citygeo.js';
 import { loadFigure, makeRoomFigure, makeGiant } from './figure.js';
+import { loadAnatomy } from './anatomy.js';
 import { bindContours } from './contours.js';
 import { buildPoints } from './points.js';
 import { buildRoom } from './room.js';
@@ -36,13 +37,15 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
   const city = buildCity({ low: quality.low, msaa: quality.samples > 0, pixelRatio: PR, pointBudget: quality.points, onProgress: (p) => onProgress(0.72 * p, '生成城市'),
     gen: { nearDetail: TN.nearDetail, cams: TN.cams, hmax: TN.cityHmax, dome: TN.cityDome, park: TN.cityPark, architecture: TN.cityArchitecture, roof: TN.cityRoof, traffic: TN.traffic, roadMark: TN.roadMark } });
   scene.add(city.group);
-  const [fig] = await Promise.all([loadFigure(import.meta.env.BASE_URL + 'models/figure.glb'), city.ready]);
+  // 切口里面的人体：读不到也不影响前面的一切，切口退回原来的建筑剖面
+  const anatP = loadAnatomy(import.meta.env.BASE_URL + 'models/anatomy.bin').catch((e) => { console.warn('anatomy', e); return null; });
+  const [fig, anat] = await Promise.all([loadFigure(import.meta.env.BASE_URL + 'models/figure.glb'), anatP, city.ready]);
   onProgress(0.8, '安放人物');
   const roomFig = makeRoomFigure(fig);
   const room = buildRoom({ figure: roomFig.mesh, figPos: FIG_POS, figRot: FIG_RY, mirror: !quality.low });
   scene.add(room.group);
   const shared = { uReveal: { value: 1e9 }, uTime: city.uniforms.uTime, uOp: { value: 1 }, uCap: { value: 0 }, uKey: { value: new THREE.Vector3(0.52, 0.62, 0.58).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), FIG_RY) } }; // 主光从他的左前上方来（镜头这一侧）
-  const giant = makeGiant(fig, renderer, { slices: SLICES, K, shared });
+  const giant = makeGiant(fig, renderer, { slices: SLICES, K, shared, anat, S: quality.low ? 1024 : 2048 });
   giant.group.position.set(HOME.x, 0, HOME.z); giant.group.rotation.y = FIG_RY; giant.group.visible = false; scene.add(giant.group);
   await new Promise((r) => setTimeout(r, 0)); onProgress(0.88, '配对城市轮廓');
   const heightAt = bindContours(city, fig, K, FIG_RY, HOME);
@@ -129,7 +132,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
   function retune(patch = {}) {
     Object.assign(TN, patch); if (patch.cams) TN.cams = patch.cams.map((c) => [c[0], [...c[1]], [...c[2]], ...(c[3] != null ? [c[3]] : [])]);
     post.grade.uniforms.uGrain.value = reduce ? TN.grain * 0.5 : TN.grain; post.grade.uniforms.uVig.value = TN.vignette; post.grade.uniforms.uTint.value = TN.tint;
-    city.uniforms.uWin.value = 1.2 * TN.winBright; city.uniforms.uStreet.value = TN.streetBright;
+    city.uniforms.uWin.value = 1.2 * TN.winBright; city.uniforms.uWinAA.value = TN.winAA; city.setGroundPush(TN.groundPush); city.uniforms.uStreet.value = TN.streetBright;
     city.uniforms.uInterior.value = TN.interior; city.uniforms.uDraw.value = TN.drawLength;
     city.uniforms.uTrim.value = TN.facadeTrim;
     city.uniforms.uStructure.value = TN.storeys; city.uniforms.uFlightLight.value = TN.flightLight;
@@ -146,7 +149,14 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     Object.values(M).forEach((m) => { m.envMapIntensity = TN.figEnv; }); roomFig.u.uAOk.value = TN.figAO;
     room.retune(TN);
     // 巨人和玻璃
-    giant.u.uCutK.value = TN.cutLight; giant.u.uKeyK.value = TN.giantKey; giant.u.uGrooveK.value = TN.giantGroove; giant.u.uLitK.value = TN.giantLit; giant.u.uRimK.value = TN.giantRim; giant.u.uAOg.value = TN.giantAO;
+    giant.u.uCutK.value = TN.cutLight; giant.u.uKeyK.value = TN.giantKey; giant.u.uGrooveK.value = TN.giantGroove; giant.u.uLitK.value = TN.giantLit; giant.u.uRimK.value = TN.giantRim; giant.u.uAOg.value = TN.giantAO; giant.u.uBackK.value = TN.cutBack;
+    // 切口里面：即时的四个，加上烘在贴图里的（变了才重烘，八刀一共几十毫秒）
+    giant.anat.uRelief.value = TN.anatRelief; giant.anat.uSheen.value = TN.anatSheen; giant.anat.uAmb.value = TN.anatAmb; giant.anat.uEdgeK.value = TN.anatEdge;
+    if (giant.bakeParams) {
+      const bp = giant.bakeParams, want = { uFibK: TN.anatFiber, uCellK: TN.anatCells, uIsoK: TN.anatIso, uJadeK: TN.anatJade, uFatK: TN.anatFat, uBoneK: TN.anatBone, uVarK: TN.anatVar, uWallK: TN.anatWall, uGutK: TN.anatGut };
+      let changed = false; for (const [k, v] of Object.entries(want)) if (bp[k].value !== v) { bp[k].value = v; changed = true; }
+      if (changed) giant.rebake();
+    }
     giant.setDrop(TN.dropFirst ? 1 : 0); giant.setGlass(TN); hitT = giant.impacts().map((c) => SEG.slice[0] + c * CUT * (SEG.slice[1] - SEG.slice[0]));
     if (setPace(TN.glassPace, TN.morphPace, TN.spreadPace, TN.exitPace)) onPace();
     shadowDirty = true; rebuildKeys(); resize(); apply(T);

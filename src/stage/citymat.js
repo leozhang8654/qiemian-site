@@ -91,10 +91,12 @@ export function makeCityMaterials({ U, msaa = true }) {
         }
         gl_Position = projectionMatrix*viewMatrix*vec4(wp, 1.); }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uLM; uniform float uLMScale, uWin, uStreet, uReflection, uClay, uPlan, uInterior; uniform vec3 uMoon;
+      uniform sampler2D uLM; uniform float uLMScale, uWin, uWinAA, uStreet, uReflection, uClay, uPlan, uInterior; uniform vec3 uMoon;
       uniform samplerCube uCityEnv; uniform float uProbe, uTrim;
       varying vec4 vA; varying float vU, vAlong; varying vec4 vB; varying vec3 vWP; varying vec3 vN;
       ${GLSL_NOISE}
+      // [a, b] 这一段盖住了以 x 为中心、宽 w 的一个像素的几成（盒式滤波）
+      float boxCov(float x, float a, float b, float w){ return clamp((min(x + .5*w, b) - max(x - .5*w, a))/w, 0., 1.); }
       ${GLSL_WORLD}
       ${STREET_GLSL}
       ${GLSL_FLIGHT}
@@ -193,7 +195,9 @@ export function makeCityMaterials({ U, msaa = true }) {
         // 立面坐标：横向按开间、竖向按层
         vec2 fc = vec2(vU/bay, ground ? 0. : vAlong*.1+.12), cell = floor(fc), cf = fract(fc), fw = fwidth(fc);
         float ch = h21(cell + seed*71.), flr = h11(cell.y*7.31 + seed*29.);
-        float farF = smoothstep(.5, 1.1, max(fw.x, fw.y));
+        // 一格只有两三个像素宽时，每个像素只取到一格的亮灭，镜头一动就在格与格之间跳，整片窗灯一闪一闪。
+        // 所以一格窄到三四个像素就开始换成一组窗的平均亮度（uWinAA 越大换得越早，Direct：窗灯远景过滤）
+        float farF = smoothstep(.22, .55, max(fw.x, fw.y)*uWinAA);
         float bl = h11(seed*13.7), tk = h11(seed*57.3);
         float office = (sty == 2. || sty == 3. || sty == 4. || sty == 6.) ? 1. : 0.;
 
@@ -301,18 +305,25 @@ export function makeCityMaterials({ U, msaa = true }) {
           float occupancy = smoothstep(1.-litAvg-.035,1.-litAvg+.035,block);
           float band = .16 + .84*smoothstep(.16,.45,flr);
           float grouped = occupancy*band*(.07+.15*tk) + litAvg*.022;
-          float horizontal = smoothstep(.55,2.1,fw.y);
+          // 一组（5 格 × 2 层）本身也会窄到一个像素以下：那时再换成整面墙的平均亮度，不然它一样会闪
+          float horizontal = max(smoothstep(.55,2.1,fw.y), smoothstep(.22,.55,max(fw.x/5., fw.y/2.)*uWinAA));
           vec3 lightIn = mix(rm*lc*lv*lit*(1.-.27*nearWall), lc*mix(grouped,litAvg*.058,horizontal),farF);
           lightIn *= 1.-.7*smoothstep(.45,1.,1.-abs(dot(N,V)));
           emis = lightIn*win*uWin*(sty == 9. ? 0. : 1.);
           // 沿街的店面
-          if (vWP.y < 5.2 && h11(seed*77.) > .4) { float sh = h21(vec2(floor(vU/5.5), seed*91.));
+          // 店面和招牌按一个像素里被盖住了几成来亮：远处一条店面只有零点几个像素高，
+          // 硬边的话镜头挪一点它就在亮和灭之间跳。窄到一个像素以下时是一道淡细线，平滑地移动
+          float fyW = max(fwidth(vWP.y), 1e-4)*uWinAA;
+          if (vWP.y < 5.2 + fyW && h11(seed*77.) > .4) { float sh = h21(vec2(floor(vU/5.5), seed*91.));
             vec3 sc = sh < .5 ? vec3(1.,.8,.55) : sh < .8 ? vec3(.86,.96,.94) : sh < .93 ? vec3(.5,1.,.8) : vec3(1.,.66,.34);
-            emis += sc*step(.55, sh)*smoothstep(.2, 1.2, vWP.y)*(1. - smoothstep(4.2, 5.2, vWP.y))*.3*uWin; }
-          // 裙楼上零星几块招牌
+            float shopF = smoothstep(.07, .22, fwidth(vU/5.5)*uWinAA), shopX = mix(step(.55, sh), .45, shopF);   // 一家店窄过十来个像素就用一排店的平均
+            sc = mix(sc, vec3(.86,.9,.8), shopF);
+            emis += sc*shopX*boxCov(vWP.y, .7, 4.7, fyW)*.3*uWin; }
+          // 裙楼上零星几块招牌：小到七八个像素就淡掉（又小又亮的方块最显闪）
           if (vWP.y < 30. && vWP.y > 6.) { vec2 sq = vec2(vU/8., vWP.y/6.), si = floor(sq); float sh = h21(si + seed*5.);
             if (sh > .955) { vec3 sc = sh < .967 ? vec3(.9,.97,.94) : sh < .978 ? vec3(.5,1.,.8) : sh < .989 ? vec3(1.,.66,.3) : vec3(.42,.95,.72);
-              emis += sc*smoothstep(.5, .4, max(abs(fract(sq.x) - .5), abs(fract(sq.y) - .5)))*.7*uWin; } }
+              vec2 sw = max(fwidth(sq), vec2(1e-4))*uWinAA;
+              emis += sc*boxCov(fract(sq.x), .07, .93, sw.x)*boxCov(fract(sq.y), .07, .93, sw.y)*(1. - smoothstep(.06, .16, max(sw.x, sw.y)))*.7*uWin; } }
           col = mix(wall, glass, win);
         } else {
           // 实体金属构件在掠射角接住天光，给退台下暗着的门窗勾出边缘。

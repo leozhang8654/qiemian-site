@@ -76,13 +76,16 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
   const U = {
     uTime: { value: 0 }, uScan: { value: -1e5 }, uBand: { value: 300 }, uRmax: { value: RMAX }, uOrigin: { value: new THREE.Vector2(HOME.x, HOME.z) },
     uVis: { value: 1 }, uLights: { value: 1 }, uLine: { value: 1 }, uCurtain: { value: 0 }, uPool: { value: 0 }, uDome: { value: 1 },
-    uWin: { value: 1.2 }, uStreet: { value: 1 },
+    uWin: { value: 1.2 }, uWinAA: { value: 1 }, uStreet: { value: 1 },
     uFogD: { value: 0.00036 }, uFogH: { value: 1 / 700 }, uFogC: { value: new THREE.Color(0.009, 0.014, 0.016) },
     uSkyZen: { value: new THREE.Color(0.002, 0.004, 0.007) }, uSkyHor: { value: new THREE.Color(0.012, 0.019, 0.022) }, uSkyGlow: { value: new THREE.Color(0.03, 0.034, 0.03) },
     uMoon: { value: new THREE.Vector3(0.35, 0.5, -0.79).normalize() },
     uLM: { value: null }, uLMScale: { value: 0.5 / LMR }, uPx: { value: pixelRatio },
   };
   const { mat, lineMat, lampMat, carMat, skyMat, curtainMat } = makeCityMaterials({ U, msaa });
+  // 地面单独一份材质（共用 uniforms），往后推得比楼和路多。k = 0 时和楼一样（原来的样子）
+  let groundMat = null, groundK = 1;   // 地面可能在第一次 retune 之后才建好：记着最后一次的值
+  const setGroundPush = (k = groundK) => { groundK = k; if (!groundMat) return; groundMat.polygonOffsetFactor = 1 + 3*k; groundMat.polygonOffsetUnits = 2 + 30*k; };
 
   // ---------- 骨架：环路和放射大道 ----------
   const PLAZA_R = 96;
@@ -396,6 +399,10 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
     }
     U.uLM.value = buildLightmap();
     const ground = addMesh(buildGround()); ground.userData.ground = true; ground.frustumCulled = false;
+    // 地面和单独铺的主路几乎共面。房间里镜头的近裁面只有几厘米，一公里外深度只分得清一米上下，
+    // 镜头挪半个像素，两层谁在上面就换一次，整条大街一亮一暗。压低几十厘米没用，
+    // 要按深度缓冲的刻度把地面往后推：polygonOffset 的单位就是那个刻度，远近都管用。Direct：城市 · 地面让路
+    groundMat = mat.clone(); groundMat.uniforms = mat.uniforms; ground.material = groundMat; setGroundPush();
     const streets = addMesh(buildStreets(arterials, gen.roadMark ?? 1, low)); streets.userData.streets = true;
     for (const [k, g] of chunks) { addMesh(g); addLines(lineChunks.get(k)); }
     chunks.clear(); lineChunks.clear();
@@ -450,6 +457,7 @@ export function buildCity({ low = false, msaa = true, pixelRatio = 1, pointBudge
 
   return {
     group, ready, uniforms: U, points, lineMeshes, routes, RMAX, sky, stats,
+    setGroundPush,
     get done() { return done; },
     // scan：波前走到离房间多少米（负数 = 还没开始）
     update(time, scan) { U.uTime.value = time; U.uScan.value = scan; cull(); },

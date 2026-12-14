@@ -27,7 +27,8 @@
 - `src/stage/city-lod.js` 沿摄影轨迹估算建筑在画面中的尺寸，把精细几何优先分配给近景。远处保留天际线和立面明暗。
 - `src/stage/contours.js` 计算坐姿网格与水平面的交线，每条城市边对应一段剖线。建筑和窗格共用离场轨迹。
 - `src/stage/figure.js` 在房间、重构和切片场景共用同一份人偶和椅子网格。切口使用由模型生成的掩膜，触控与鼠标均能选片。
+- `src/stage/anatomy.js` 生成切口里面的虚拟解剖。人体图谱按人偶的骨架装进外壳、摆成同一个坐姿（`tools/blender/build_anatomy.py`），打开页面时在显卡上烘出每一刀的真实截面：骨、肌肉、脑、心肺和内脏各有自己的纹理，相邻两刀连续。
 
 ## 素材
 
-人物使用 MakeHuman CC0 基础网格，详见 [素材署名](assets-src/CREDITS.md)。渲染使用 [Three.js](public/third-party/three-LICENSE.txt)。
+人物使用 MakeHuman CC0 基础网格，详见 [素材署名](assets-src/CREDITS.md)。切口里面的人体 `public/models/anatomy.bin` 是 [Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy)（基于 BodyParts3D）的衍生作品，以 CC BY-SA 4.0 发布，署名见 [anatomy.LICENSE.txt](public/models/anatomy.LICENSE.txt)；这个许可只适用于该模型文件。渲染使用 [Three.js](public/third-party/three-LICENSE.txt)。

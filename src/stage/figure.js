@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLSL_NOISE } from './citymat.js';
+import { makeSectionBaker } from './anatomy.js';
 
 export const KIND = { body: 0, joint: 1, chair_frame: 2, chair_shell: 3, chair_leather: 4 };
 const KINDS = 5;
@@ -115,10 +116,11 @@ const VIRT_VS = /* glsl */ `
   void main(){ vL = position; vK = aKind; vA = aAO; vec4 w = modelMatrix*vec4(position, 1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal);
     gl_Position = projectionMatrix*viewMatrix*w; }`;
 // 表面：还是那个人偶——浅色的壳、深色的关节——只是现在有六百米高，壳上是世界坐标里的一套三维网格
-// （每 4.2 米一层楼、每 3.6 米一开间，刻成细缝）和零星亮着的房间。也就是说，这个人是一座建筑。
+// （每 4.2 米一层楼、每 3.6 米一开间，刻成细缝）。零星亮着的房间还在着色器里，但 giantLit 默认是 0。也就是说，这个人是一座建筑。
 const VIRT_FS = /* glsl */ `
   uniform vec2 uClip; uniform float uReveal, uTime, uOp, uHover, uDim; uniform vec3 uKey;
   uniform float uKeyK, uGrooveK, uLitK, uRimK, uAOg, uLineK;   // Direct：巨人的那一组
+  uniform float uCap, uBackK, uEdgeK, uCutK;   // 切口截面显示到几成；外壳内侧补成剖切线的颜色（Direct：切口边缘不漏黑）
   #if NB > 0
   uniform float uBX[NB], uBY[NB], uBA[NB];   // 每块玻璃：在哪一刀（局部 x）、下沿落到多高、有多实
   #endif
@@ -131,7 +133,9 @@ const VIRT_FS = /* glsl */ `
     if (vL.x < uClip.x || vL.x > uClip.y) discard;
     if (vW.y > uReveal) discard;
     if (uOp < 1. && bayer4(gl_FragCoord.xy) > uOp) discard;
-    vec3 N = normalize(vN); bool back = !gl_FrontFacing; if (back) N = -N;
+    // 模型里有退化的三角形，法线是零：normalize 出来是 NaN。一个 NaN 像素会被泛光一级级摊开，
+    // 成了切面页上那块方方正正、时有时无的黑。零法线就当它朝上
+    vec3 N = dot(vN, vN) > 1e-12 ? normalize(vN) : vec3(0., 1., 0.); bool back = !gl_FrontFacing; if (back) N = -N;
     vec3 V = normalize(cameraPosition - vW);
     bool chair = vK > 1.5, joint = vK > .5 && vK < 1.5;
     vec3 base = joint ? vec3(.018,.022,.024) : vK < .5 ? vec3(.5,.54,.52) : vK < 2.5 ? vec3(.2,.22,.22) : vK < 3.5 ? vec3(.055,.062,.06) : vec3(.12,.09,.085);
@@ -169,8 +173,12 @@ const VIRT_FS = /* glsl */ `
       col += vec3(.6,1.,.86)*on*uBA[k]*(.45 + 2.6*edge)*uLineK;
     }
     #endif
-    if (back) col = vec3(.004,.007,.006);
+    // 看得见外壳内侧，只能是从切口看进去、截面没盖到的地方：截面遮罩比外壳的几何粗一点，
+    // 切口边上会漏出一圈一两个像素的内侧，镜头一动就闪黑。截面出来以后，把内侧画成剖切线的颜色，
+    // 漏出来的就是剖切线的一部分；截面还没出来时内侧仍是暗的
+    if (back) col = mix(vec3(.004,.007,.006), vec3(.85,1.,.94)*.55*uEdgeK*uCutK, clamp(uCap*uBackK, 0., 1.));
     col *= 1. + .6*uHover; col *= uDim;
+    if (any(isnan(col)) || any(isinf(col))) col = vec3(0.);   // 兜底：别处再出 NaN 也不让它进泛光
     gl_FragColor = vec4(col, 1.);
   }`;
 
@@ -215,7 +223,42 @@ const CAP_FS = /* glsl */ `
     gl_FragColor = vec4(col*uShow, 1.);
   }`;
 
-export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
+// 切口：虚拟解剖（anatomy.js 烘好的贴图：颜色 + 起伏）。按起伏算法线，场景的主光照亮；
+// 外面一圈剖切线还是从人体的掩膜来（和点选用的是同一张）
+const ANAT_VS = /* glsl */ `varying vec2 vUv; varying vec3 vW, vT, vB, vNn;
+  void main(){ vUv = uv; vec4 w = modelMatrix*vec4(position, 1.); vW = w.xyz;
+    mat3 m = mat3(modelMatrix); vT = normalize(m*vec3(1.,0.,0.)); vB = normalize(m*vec3(0.,1.,0.)); vNn = normalize(m*vec3(0.,0.,1.));
+    gl_Position = projectionMatrix*viewMatrix*w; }`;
+const ANAT_FS = /* glsl */ `
+  uniform sampler2D uTex, uMask; uniform float uTime, uShow, uHover, uDim, uTexel, uMaskTexel, uCutK, uRelief, uSheen, uAmb, uEdgeK, uMmPx; uniform vec3 uKey;
+  varying vec2 vUv; varying vec3 vW, vT, vB, vNn;
+  void main(){
+    vec4 m = texture2D(uMask, vUv); float ins = max(m.r, m.g);
+    if (ins < .5 || uShow < .002) discard;
+    float o = uMaskTexel*1.6;
+    float mn = min(min(max(texture2D(uMask, vUv + vec2(o, 0.)).r, texture2D(uMask, vUv + vec2(o, 0.)).g), max(texture2D(uMask, vUv - vec2(o, 0.)).r, texture2D(uMask, vUv - vec2(o, 0.)).g)),
+                   min(max(texture2D(uMask, vUv + vec2(0., o)).r, texture2D(uMask, vUv + vec2(0., o)).g), max(texture2D(uMask, vUv - vec2(0., o)).r, texture2D(uMask, vUv - vec2(0., o)).g)));
+    float edge = 1. - smoothstep(.2, .8, mn);
+    vec4 c = texture2D(uTex, vUv);
+    // 起伏 → 法线（切面平面里的两个方向，加上朝外的那个）
+    float e = uTexel*1.5;
+    float hx = texture2D(uTex, vUv + vec2(e, 0.)).a - texture2D(uTex, vUv - vec2(e, 0.)).a;
+    float hy = texture2D(uTex, vUv + vec2(0., e)).a - texture2D(uTex, vUv - vec2(0., e)).a;
+    float k = uRelief/(2.*1.5*uMmPx);                                 // 起伏的 1 = uRelief 毫米
+    vec3 Nf = gl_FrontFacing ? vNn : -vNn;
+    vec3 N = normalize(Nf - vT*hx*k - vB*hy*k);
+    vec3 V = normalize(cameraPosition - vW);
+    float dif = max(dot(N, uKey), 0.), wrap = max(dot(N, uKey)*.5 + .5, 0.);
+    vec3 col = c.rgb*(uAmb + .9*dif + .25*wrap);
+    // 很淡的一层光泽：数字雕塑的表面，不是湿的组织，也不是塑料
+    float sp = pow(max(dot(reflect(-uKey, N), V), 0.), 28.);
+    col += vec3(.55,.75,.68)*sp*uSheen*(.05 + .6*c.a*c.a)*.12;
+    col += vec3(.85,1.,.94)*edge*.55*uEdgeK;
+    col *= (.55 + .45*uShow)*(1. + .35*uHover)*uDim*uCutK;
+    gl_FragColor = vec4(col*uShow, 1.);
+  }`;
+
+export function makeGiant(fig, renderer, { slices = 9, K = 480, shared, anat = null, S: bakeS = 2048 }) {
   const group = new THREE.Group(); group.scale.setScalar(K);
   const box = fig.boxAll, x0 = box.min.x - 0.002, x1 = box.max.x + 0.002, sw = (x1 - x0) / slices;
   const cuts = Array.from({ length: slices + 1 }, (_, i) => x0 + i * sw);
@@ -259,10 +302,20 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
   const masks = cuts.map((x, i) => (i === 0 || i === slices ? null : maskAt(x)));
   rt.dispose(); windMat.dispose();
 
+  // --- 切口里面：每一刀烘一张虚拟解剖的截面 ---
+  const anatU = { uRelief: { value: 2.4 }, uSheen: { value: 1 }, uAmb: { value: 0.26 }, uEdgeK: { value: 1 }, uMmPx: { value: (half * 2 * 1000) / bakeS }, uTexel: { value: 1 / bakeS } };
+  let baker = null, sections = [];
+  if (anat) {
+    baker = makeSectionBaker(renderer, { fig, anat, S: bakeS, half, cy, cz });
+    sections = cuts.map((x, i) => { if (i === 0 || i === slices) return null; const t = baker.target(); baker.bake(x, t, i * 0.37); return t; });
+    // 烘完以后，正式页面里用不着人体的几何和烘焙用的中间贴图了（手机的显存要紧）；开发时留着给 Direct 重烘
+    if (!import.meta.env.DEV) { baker.dispose(); anat.geo.dispose(); baker = null; }
+  }
+
   // --- 切片 ---
   const NB = slices - 1;   // 玻璃的块数 = 刀数
   const paneU = { uBX: { value: cuts.slice(1, slices) }, uBY: { value: new Array(NB).fill(9) }, uBA: { value: new Array(NB).fill(0) } };
-  const giantU = { uScale: { value: K }, uKeyK: { value: 1 }, uGrooveK: { value: 1 }, uLitK: { value: 1 }, uRimK: { value: 1 }, uAOg: { value: 1 }, uLineK: { value: 1 }, uCutK: { value: 1 } };
+  const giantU = { uScale: { value: K }, uKeyK: { value: 1 }, uGrooveK: { value: 1 }, uLitK: { value: 1 }, uRimK: { value: 1 }, uAOg: { value: 1 }, uLineK: { value: 1 }, uCutK: { value: 1 }, uBackK: { value: 1 } };
   const capGeo = new THREE.PlaneGeometry(half * 2, half * 2);
   const slabs = [];
   for (let i = 0; i < slices; i++) {
@@ -271,13 +324,16 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
     geo.setAttribute('position', fig.geo.attributes.position); geo.setAttribute('normal', fig.geo.attributes.normal); geo.setAttribute('aKind', fig.geo.attributes.aKind); geo.setAttribute('aAO', fig.geo.attributes.aAO);
     geo.setIndex(lists[i]); geo.boundingSphere = fig.geo.boundingSphere;
     const mat = new THREE.ShaderMaterial({ vertexShader: VIRT_VS, fragmentShader: VIRT_FS, side: THREE.DoubleSide, defines: { NB },
-      uniforms: { uClip: { value: new THREE.Vector2(cuts[i], cuts[i + 1]) }, uReveal: shared.uReveal, uTime: shared.uTime, uOp: i === 0 ? { value: 1 } : shared.uOp, uKey: shared.uKey, uHover: { value: 0 }, uDim: { value: 1 }, ...paneU, ...giantU } });
+      uniforms: { uClip: { value: new THREE.Vector2(cuts[i], cuts[i + 1]) }, uReveal: shared.uReveal, uTime: shared.uTime, uOp: i === 0 ? { value: 1 } : shared.uOp, uKey: shared.uKey, uHover: { value: 0 }, uDim: { value: 1 }, uCap: shared.uCap, uEdgeK: anatU.uEdgeK, ...paneU, ...giantU } });
     const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; g.add(mesh);
     const caps = [];
     // 镜头在人的左前方（+X 一侧），所以每片朝 +X 的那个切口是看得见的主面
     for (const [k, sign] of [[i, -1], [i + 1, 1]]) {
       if (!masks[k]) continue;
-      const cm = new THREE.ShaderMaterial({ vertexShader: CAP_VS, fragmentShader: CAP_FS, side: THREE.DoubleSide,
+      const cm = sections[k]
+        ? new THREE.ShaderMaterial({ vertexShader: ANAT_VS, fragmentShader: ANAT_FS, side: THREE.DoubleSide,
+          uniforms: { uTex: { value: sections[k].texture }, uMask: { value: masks[k] }, uMaskTexel: { value: 1 / S }, uTime: shared.uTime, uShow: shared.uCap, uHover: mat.uniforms.uHover, uDim: mat.uniforms.uDim, uCutK: giantU.uCutK, uKey: shared.uKey, ...anatU } })
+        : new THREE.ShaderMaterial({ vertexShader: CAP_VS, fragmentShader: CAP_FS, side: THREE.DoubleSide,
         uniforms: { uMask: { value: masks[k] }, uTime: shared.uTime, uShow: shared.uCap, uHover: mat.uniforms.uHover, uDim: mat.uniforms.uDim, uSeed: { value: k * 0.37 + 0.11 }, uTexel: { value: 1 / S }, uCutK: giantU.uCutK, uSize: { value: new THREE.Vector2(half * 2 * K, half * 2 * K) } } });
       const cap = new THREE.Mesh(capGeo, cm);
       // 掩膜是从 +X 往 −X 看着画的：屏幕向右是 −Z。平面绕 Y 转 +90° 后，它的 +x 正好朝 −Z
@@ -302,7 +358,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
   const GLASS_VS = /* glsl */ `varying vec3 vW, vN, vL, vON;
     void main(){ vL = position; vON = normal; vec4 w = modelMatrix*vec4(position, 1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); gl_Position = projectionMatrix*viewMatrix*w; }`;
   const GLASS_FS = /* glsl */ `
-    uniform float uA, uV, uFlash, uH, uW, uEdgeK, uHotK, uReflK, uTintK; uniform vec3 uKey;
+    uniform float uA, uV, uFlash, uH, uW, uEdgeK, uHotK, uReflK, uTintK, uDim; uniform vec3 uKey;   // uDim：它那一片的亮度（选中别的片时跟着压暗）
     varying vec3 vW, vN, vL, vON;
     ${GLSL_NOISE}
     void main(){
@@ -310,7 +366,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
       // 下落时底边是一道发烫的刀口，上面拖一点很淡、随速度变长的余光；落地那一下整条底边闪一下
       float hot = (uV*uV*(exp(-vL.y/.005) + .16*exp(-vL.y/(.015 + .035*uV))) + uFlash*exp(-vL.y/.03))*uHotK;
       if (abs(vON.x) < .5) {                      // 厚边：玻璃的边在夜里是一条发绿的亮线
-        gl_FragColor = vec4((vec3(.2,.5,.42)*.55*uEdgeK + jade*hot*2.2)*uA, min(1., .75*uEdgeK + hot*.2)*uA); return;
+        gl_FragColor = vec4((vec3(.2,.5,.42)*.55*uEdgeK + jade*hot*2.2)*uA*uDim, min(1., .75*uEdgeK + hot*.2)*uA*uDim); return;
       }
       vec3 V = normalize(cameraPosition - vW), N = normalize(vN);
       // 几百米高的板子不会绝对平：很缓的波，反光跟着起伏
@@ -327,7 +383,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
       float bev = 1. - smoothstep(.0014, .0014 + fw*1.5, e);
       vec3 col = env*F*1.2*uReflK + vec3(.01,.026,.022)*.12*uTintK + jade*bev*.3*uEdgeK + jade*hot*1.3;
       float a = clamp(.07*uTintK + F*.45*min(uReflK, 1.5) + bev*.35*uEdgeK + hot*.25, 0., .95);
-      gl_FragColor = vec4(col*uA, a*uA);
+      gl_FragColor = vec4(col*uA*uDim, a*uA*uDim);
     }`;
   const glassU = { uEdgeK: { value: 1 }, uHotK: { value: 1 }, uReflK: { value: 1 }, uTintK: { value: 1 } };   // 所有玻璃共用（Direct：玻璃）
   // sheets：{ m 网格, plane 属于第几道（0…slices）, side 在自己那一片的哪一侧（−1 背着镜头，+1 朝着镜头） }
@@ -336,7 +392,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
     for (const [plane, side] of [[i, -1], [i + 1, 1]]) {
       const m = new THREE.Mesh(glassGeo, new THREE.ShaderMaterial({ vertexShader: GLASS_VS, fragmentShader: GLASS_FS, transparent: true, depthWrite: false,
         blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,   // 预乘：自己的光加上去，身后的东西压暗 a
-        uniforms: { uA: { value: 0 }, uV: { value: 0 }, uFlash: { value: 0 }, uH: { value: gH }, uW: { value: gW }, uKey: shared.uKey, ...glassU } }));
+        uniforms: { uA: { value: 0 }, uV: { value: 0 }, uFlash: { value: 0 }, uH: { value: gH }, uW: { value: gW }, uKey: shared.uKey, uDim: s.mat.uniforms.uDim, ...glassU } }));
       m.visible = false; m.renderOrder = 7; m.frustumCulled = false; s.group.add(m); sheets.push({ m, plane, side }); (s.panes ||= []).push(m);
     }
   });
@@ -403,6 +459,9 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared }) {
     get shown() { return slabs.map((s, i) => i).filter((i) => i >= dropN); },
     setDrop(n) { dropN = Math.max(0, Math.min(1, n | 0)); slabs.forEach((s, i) => { s.gone = i < dropN; }); schedule(); },   // 每一道玻璃落地的那一刻（cut 的单位）
     u: giantU,
+    // Direct 的「切口里面」：起伏、光泽这些即时生效；颜色和纹理是烘进贴图的，改了要重烘（rebake）
+    anat: anatU, bakeParams: baker ? baker.params : null, sections,
+    rebake() { if (!baker) return; sections.forEach((t, i) => { if (t) baker.bake(cuts[i], t, i * 0.37); }); },
     // Direct 的「玻璃」和「巨人」两组滑块
     setGlass(t) {
       Object.assign(G, { overlap: t.glassOverlap, grav: t.glassGravity, drop: t.glassDrop, dip: t.glassDip, order: +t.glassOrder, thick: t.glassThick, height: t.glassHeight });

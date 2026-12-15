@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;900&family=Noto+Sans+SC:wght@300;400;500&family=IBM+Plex+Mono:wght@300;400&display=swap" rel="stylesheet">
-  <script type="module" crossorigin src="./assets/index-BM0C7nfc.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DcmCt5Zi.css">
+  <script type="module" crossorigin src="./assets/index-D2kD9BGG.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CGvfEwvt.css">
 </head>
 <body>
 <a class="skip-link" href="#end" id="skip-link">跳过开场，直接到切面</a>
@@ -43,15 +43,16 @@
 
         <nav class="chapters" id="chapters" aria-label="章节"></nav>
 
-        <p class="hint" id="hint" aria-hidden="true"><span class="hint__line"></span>向下滚动</p>
+        <p class="hint" id="hint" aria-hidden="true"><span class="hint__text">向下滚动</span><span class="hint__line"></span></p>
 
         <div class="labels" id="labels"></div>
 
         <div class="slice-note" id="slice-note" role="status">
           <p class="slice-note__no"><span id="sliceNo">01</span><span class="slice-note__of"> / <span id="sliceOf">09</span></span></p>
           <div class="slice-note__nav">
-            <button type="button" class="link link--go" id="slice-observe">置于镜下</button>
-            <button type="button" class="link" id="slice-back">放回去</button>
+            <!-- 上下两个方向，对应往上滚和往下滚 -->
+            <button type="button" class="way way--up" id="slice-back"><span class="way__arrow" aria-hidden="true"></span><span class="way__name" data-copy="slice.back">放回去</span><span class="way__how" data-copy="slice.back.how">向上滚动</span></button>
+            <button type="button" class="way way--down" id="slice-observe"><span class="way__arrow" aria-hidden="true"></span><span class="way__name" data-copy="slice.go">置于镜下</span><span class="way__how" data-copy="slice.go.how">向下滚动</span></button>
           </div>
         </div>
 
@@ -69,6 +70,7 @@
         </div>
 
         <div class="end" id="end" tabindex="-1">
+          <span class="end__rise" aria-hidden="true"></span>
           <p class="end__hint" id="end-hint">选择切面或编号</p>
           <div class="end__nav">
             <button type="button" class="link" id="replay">从头再看</button>

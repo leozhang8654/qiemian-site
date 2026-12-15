@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;900&family=Noto+Sans+SC:wght@300;400;500&family=IBM+Plex+Mono:wght@300;400&display=swap" rel="stylesheet">
-  <script type="module" crossorigin src="./assets/index-Ci1eRL7J.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-D2c2ewcC.css">
+  <script type="module" crossorigin src="./assets/index-BM0C7nfc.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DcmCt5Zi.css">
 </head>
 <body>
 <a class="skip-link" href="#end" id="skip-link">跳过开场，直接到切面</a>
@@ -49,7 +49,23 @@
 
         <div class="slice-note" id="slice-note" role="status">
           <p class="slice-note__no"><span id="sliceNo">01</span><span class="slice-note__of"> / <span id="sliceOf">09</span></span></p>
-          <button type="button" class="link" id="slice-back">放回去</button>
+          <div class="slice-note__nav">
+            <button type="button" class="link link--go" id="slice-observe">置于镜下</button>
+            <button type="button" class="link" id="slice-back">放回去</button>
+          </div>
+        </div>
+
+        <!-- 观察：选中的切片被送到显微镜下。屏幕里的那一页是真的网页（iframe），用透视变换贴在屏幕上，镜头进屏时恰好占满窗口 -->
+        <iframe class="next" id="next" title="下一页" hidden></iframe>
+        <div class="observer" id="observer">
+          <div class="observer__text" aria-live="polite">
+            <p class="caption__label"><span data-copy="observer.no">06</span><span class="caption__rule" aria-hidden="true"></span><span data-copy="observer.name">观察</span></p>
+            <p class="caption__line" data-copy="observer.line">再看近一点。</p>
+          </div>
+          <div class="observer__nav">
+            <button type="button" class="link" id="obs-skip">跳过</button>
+            <button type="button" class="link" id="obs-cancel">放回去</button>
+          </div>
         </div>
 
         <div class="end" id="end" tabindex="-1">

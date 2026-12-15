@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#010203">
+<title>标本 · 切面</title>
+<!-- 临时页面：用来验证从切面经过显微镜进入网页的整个过程。每一片通向哪里由 src/observer/pages.js 决定。 -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;900&family=Noto+Sans+SC:wght@300;400;500&family=IBM+Plex+Mono:wght@300;400&display=swap" rel="stylesheet">
+<style>
+  :root{
+    color-scheme:dark;
+    --bg:#010203; --ink:#e8ede8; --mut:#8c9993; --jade:#8fe6c6; --line:rgb(232 237 232 / .16);
+    --serif:"Noto Serif SC","Songti SC",serif; --sans:"Noto Sans SC","PingFang SC",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+    --t-xs:.75rem; --t-s:.875rem; --t-m:1rem; --t-l:1.375rem; --t-xl:clamp(1.5rem,1.1rem + 1.3vw,2.25rem);
+    --pad:clamp(18px,3.2vw,56px); --d:.5s; --ease:cubic-bezier(.22,.61,.36,1);
+  }
+  *{box-sizing:border-box;min-width:0}
+  html{background:var(--bg);overscroll-behavior:contain;-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);font:var(--t-m)/1.7 var(--sans);-webkit-font-smoothing:antialiased}
+  h1,h2,p,dl,dd,figure{margin:0}
+  button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+  :focus-visible{outline:1px solid var(--jade);outline-offset:4px;border-radius:2px}
+  .link{position:relative;min-height:44px;padding:0 2px;font-size:var(--t-s);letter-spacing:.18em;opacity:.82;transition:opacity var(--d) var(--ease)}
+  .link::after{content:"";position:absolute;left:2px;right:2px;bottom:11px;height:1px;background:currentColor;transform:scaleX(0);transform-origin:left;transition:transform var(--d) var(--ease)}
+  .link:hover,.link:focus-visible{opacity:1}
+  .link:hover::after,.link:focus-visible::after{transform:scaleX(1)}
+
+  .top{position:fixed;z-index:3;left:var(--pad);right:var(--pad);top:calc(env(safe-area-inset-top) + clamp(10px,1.6vw,22px));display:flex;align-items:center;justify-content:space-between}
+  .mark{display:inline-flex;align-items:baseline;gap:.8em;min-height:44px;padding-top:8px}
+  .mark__cn{font:600 1.125rem/1 var(--serif);letter-spacing:.2em}
+  .mark__en{font:300 var(--t-xs)/1 var(--mono);letter-spacing:.34em;color:var(--mut)}
+
+  /* 第一屏：左边是编号和一句话，右边是这一片的截面 */
+  .plate{min-height:100svh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,min(46vw,74svh));align-items:center;gap:clamp(24px,5vw,96px);padding:calc(var(--pad) + 4rem) var(--pad) calc(var(--pad) + 3rem)}
+  .kicker{display:flex;align-items:center;gap:.9em;font:400 var(--t-xs)/1 var(--mono);letter-spacing:.3em;color:var(--mut)}
+  .kicker b{font:400 var(--t-xs)/1 var(--sans);letter-spacing:.5em;color:var(--ink)}
+  .kicker i{width:2.4rem;height:1px;background:var(--line)}
+  .no{margin-top:1.4rem;font:900 clamp(5rem,2rem + 13vw,13rem)/.9 var(--serif);letter-spacing:.02em}
+  .no small{font:300 var(--t-l)/1 var(--mono);color:var(--mut);letter-spacing:.1em;margin-left:.6em}
+  .lede{margin-top:1.6rem;max-width:18em;font:400 var(--t-xl)/1.4 var(--serif);letter-spacing:.08em}
+  .note{margin-top:1.2rem;max-width:30em;font-size:var(--t-s);color:var(--mut);letter-spacing:.04em}
+  figure{position:relative;aspect-ratio:1;border:1px solid var(--line)}
+  figure img{display:block;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .6s var(--ease)}
+  figure img.is-in{opacity:1}
+  figure::before,figure::after{content:"";position:absolute;width:14px;height:14px;border:solid var(--jade);opacity:.7}
+  figure::before{left:-1px;top:-1px;border-width:1px 0 0 1px}
+  figure::after{right:-1px;bottom:-1px;border-width:0 1px 1px 0}
+  figcaption{position:absolute;left:0;top:calc(100% + 12px);font:300 var(--t-xs)/1.4 var(--mono);letter-spacing:.22em;color:var(--mut)}
+  .empty{position:absolute;inset:0;display:grid;place-items:center;padding:2em;text-align:center;font-size:var(--t-s);color:var(--mut);letter-spacing:.1em}
+  figure.has .empty{display:none}
+  .down{position:absolute;left:50%;bottom:calc(var(--pad) + env(safe-area-inset-bottom));transform:translateX(-50%);font:400 var(--t-xs)/1 var(--sans);letter-spacing:.5em;color:var(--mut);padding-left:.5em}
+
+  /* 第二屏：证明它真的是一张能滚动的网页 */
+  .record{border-top:1px solid var(--line);padding:clamp(48px,9vw,140px) var(--pad);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:clamp(24px,5vw,96px)}
+  .record h2{font:900 2.25rem/1.1 var(--serif);letter-spacing:.2em}
+  .record dl{display:grid;grid-template-columns:8rem 1fr;border-top:1px solid var(--line)}
+  .record dt,.record dd{padding:18px 0;border-bottom:1px solid var(--line)}
+  .record dt{font:300 var(--t-s)/1.9 var(--mono);color:var(--mut);letter-spacing:.14em}
+  .record dd{font:400 var(--t-l)/1.5 var(--serif);letter-spacing:.1em}
+  .record dd span{display:block;font:400 var(--t-s)/1.7 var(--sans);color:var(--mut);letter-spacing:.04em}
+  .foot{padding:0 var(--pad) calc(var(--pad) + 2rem);display:flex;justify-content:flex-end}
+  .rel{position:relative}
+
+  @media (max-width:760px){
+    .plate{grid-template-columns:1fr;align-content:center;padding-top:calc(var(--pad) + 4.5rem)}
+    figure{max-width:min(70vw,44svh);order:-1;margin-bottom:2.4rem}
+    .record{grid-template-columns:1fr}
+    .mark__en,.down{display:none}
+  }
+  @media (max-height:480px) and (orientation:landscape){
+    .plate{grid-template-columns:minmax(0,1fr) minmax(0,60svh);padding-top:calc(var(--pad) + 3rem)}
+    .no{font-size:clamp(3rem,26vh,6rem);margin-top:.6rem}
+    .lede{font-size:1.125rem;margin-top:.6rem}
+    .note,.down{display:none}
+  }
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms !important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <p class="mark"><span class="mark__cn">切面</span><span class="mark__en">QIEMIAN</span></p>
+  <button type="button" class="link" data-back>返回切面</button>
+</header>
+
+<main>
+  <section class="plate rel">
+    <div>
+      <p class="kicker"><span>SPECIMEN</span><i aria-hidden="true"></i><b>标本</b></p>
+      <h1 class="no"><span id="no">01</span><small>/ <span id="of">08</span></small></h1>
+      <p class="lede">这一片通向哪里，还没有决定。</p>
+      <p class="note">这是一张临时页面，用来验证从切面经过显微镜进入网页的整个过程。它是一张真的网页：可以滚动，可以点，可以选中这些字。</p>
+    </div>
+    <figure id="figure" data-specimen>
+      <p class="empty">从切面进入时，这里是这一片的截面。</p>
+      <figcaption>FIG. <span id="figNo">01</span></figcaption>
+    </figure>
+    <p class="down" aria-hidden="true">向下</p>
+  </section>
+
+  <section class="record">
+    <h2>记录</h2>
+    <dl>
+      <dt>编号</dt><dd><span id="recNo">01</span></dd>
+      <dt>来源</dt><dd>切面<span>城市重组成的那个人，沿左右方向切开后的其中一片。</span></dd>
+      <dt>内容</dt><dd>待定<span>每一片对应哪一页，在 src/observer/pages.js 里指定。</span></dd>
+    </dl>
+  </section>
+  <div class="foot"><button type="button" class="link" data-back>返回切面</button></div>
+</main>
+
+<script>
+  const q = new URLSearchParams(location.search), pad = (n) => String(n).padStart(2, '0');
+  const no = Math.max(1, parseInt(q.get('n'), 10) || 1), of = Math.max(no, parseInt(q.get('of'), 10) || 8);
+  for (const id of ['no', 'figNo', 'recNo']) document.getElementById(id).textContent = pad(no);
+  document.getElementById('of').textContent = pad(of);
+  document.title = `标本 ${pad(no)} · 切面`;
+  const framed = parent !== window;
+  // 回到切面：嵌在主页里时告诉主页（镜头从屏幕里退出来）；单独打开时回主页
+  const back = () => (framed ? parent.postMessage({ type: 'qiemian:back' }, '*') : (location.href = '../'));
+  document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', back));
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') back(); });
+  // 主页把这一片的截面交过来
+  addEventListener('message', (e) => {
+    if (e.source !== parent || e.data?.type !== 'qiemian:specimen' || typeof e.data.image !== 'string') return;
+    const figure = document.getElementById('figure'), img = figure.querySelector('img') || figure.insertBefore(new Image(768, 768), figure.firstChild);
+    img.alt = `第 ${no} 片的截面`; img.onload = () => { img.classList.add('is-in'); figure.classList.add('has'); };
+    img.src = e.data.image;
+  });
+</script>
+</body>
+</html>

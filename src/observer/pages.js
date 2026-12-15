@@ -5,6 +5,7 @@
 //   title  给读屏软件和浏览器历史的名字
 // 页面想知道自己是第几片：地址里的 ?n=…&of=…；想要这一片的截面图：监听 message 事件里的 { type: 'qiemian:specimen', image }；
 // 想回到切面：parent.postMessage({ type: 'qiemian:back' }, '*')。public/pages/specimen.html 是照这个约定写的临时页面。
+// 在那一页的顶上接着往回滚，会滚回切面：靠的是浏览器把滚动传给外层，所以页面的 html、body 不要写 overscroll-behavior: contain / none。
 const pad = (n) => String(n).padStart(2, '0');
 
 // 临时页面：每一片都有，内容只有编号和这一片的截面

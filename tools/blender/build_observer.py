@@ -4,18 +4,15 @@ Run:  /Applications/Blender.app/Contents/MacOS/Blender -b -P tools/blender/build
 Writes observer.glb (meshes, normals, COLOR_0) and observer.json (pivots, travel, screen frame: the site reads
 its numbers from there, so the model and the choreography cannot drift apart).
 
-An instrument the size of a district. Read from the ground up it is a compound microscope: base, limb (the spine
-at the back), a body held over a stage, a glass slide under the objective. Read as a machine it is an electron
-microscope: gun, accelerator, condenser, intermediate and projector lenses stacked in a column, apertures on
-micrometer drives, a specimen chamber with an airlock gate, a stage on rails that carries the slide in.
+An off-axis load frame carries the suspended column. The transfer bridge, trunnions,
+shrouds, focusing cartridge, backscatter collectors and projection wall share one datum.
 
 Frame (metres): x east (+ = the limb, the back of the instrument), y up, z south. Origin: the column's axis on
 the ground. The slide arrives from the west (−x), standing upright in a plane of constant z.
 
 COLOR_0, per face corner: R fine occlusion (reach 240 m), G broad occlusion (reach 1500 m), B a tone per part
 (so no two castings are exactly the same grey). No UVs, no textures: seams and wear are drawn by the shader.
-Moving parts (carriage, stage, cradle, latch, clip, gate, the two focus wheels) are separate objects, modelled
-where the JSON says, with no transforms.
+The independent drives are exported in bind pose.
 """
 import bpy, bmesh, sys, os, math, json, random, time
 import numpy as np
@@ -25,9 +22,9 @@ from mathutils.bvhtree import BVHTree
 T0 = time.time()
 def log(*a): print('[observer]', *a, flush=True)
 
-MATS = ['graphite', 'alloy', 'steel', 'black', 'coil', 'line', 'glass', 'ceramic']
-GRAPHITE, ALLOY, STEEL, BLACK, COIL, LINE, GLASS, CERAMIC = range(8)
-GRID = 90.0            # no face edge longer than this where occlusion has to be carried by vertices
+MATS = ['graphite', 'alloy', 'steel', 'black', 'coil', 'line', 'glass', 'ceramic', 'service', 'oxide', 'stone']
+GRAPHITE, ALLOY, STEEL, BLACK, COIL, LINE, GLASS, CERAMIC, SERVICE, OXIDE, STONE = range(11)
+GRID = 145.0            # no face edge longer than this where occlusion has to be carried by vertices
 rnd = random.Random(11)
 pi, cos, sin = math.pi, math.cos, math.sin
 
@@ -38,19 +35,18 @@ TRAVEL = 1780.0                     # the carriage runs this far west to meet th
 PIV_Y, PIV_Z = Y_STAGE + 46.0, -370.0   # the cradle's trunnion axis (along x)
 SLIDE = 680.0                       # the slide: SLIDE × SLIDE, standing in the cradle
 SLIDE_OFF, SLIDE_UP = -30.0, 30.0   # its mid-plane sits this far north of the axis, its lower edge this far above
-CH_R, CH_W, CH_Y1 = 880.0, 100.0, 800.0
-GATE_A = 38.0                       # half-angle of the airlock opening (west)
-WIN_A = 26.0                        # half-angle of the two viewports (north and south)
-GATE_RISE = 360.0
-WHEEL = (1270.0, 1080.0, 380.0)     # focus wheels: x, y, and the half-width of the limb they sit on
-ARM_TOP = 3780.0
+GATE_TRAVEL = 537.0
+ADVANCE, INCLINE = 116.0, .23
+POLE, STROKE = 806.0, 292.0
+SPLAY, RISE = 206.0, 134.0
+WHEEL = (1650.0, 1540.0, 635.0)
 # the display: centre, and the directions of its width, height and face
-SCR_C = Vector((-300.0, 1180.0, 2350.0))
-SCR_YAW = math.radians(30.0)        # its face is turned this far west of north
+SCR_C = Vector((-2220.0, 1460.0, 3300.0))
+SCR_YAW = math.radians(9.0)        # its face is turned this far west of north
 SCR_N = Vector((-sin(SCR_YAW), 0.0, -cos(SCR_YAW)))
 SCR_U = Vector((0.0, 1.0, 0.0))
 SCR_R = SCR_U.cross(SCR_N)          # the viewer's right (R × U = N)
-SCR_W, SCR_H, SCR_GLASS = 2400.0, 1350.0, -14.0
+SCR_W, SCR_H, SCR_GLASS = 3540.0, 1991.25, -14.0
 
 # ---------------------------------------------------------------- accumulators
 class Part:
@@ -159,32 +155,6 @@ def lathe(profile, segs=96, mats=None, closed=False, a0=None, a1=None):
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     return bm
 
-class Prof:
-    """A lathe profile drawn like a pen plot: out to a radius, up by a height. Long runs are divided (GRID)."""
-    def __init__(s, y0, r0=0.0): s.pts = [(r0, y0)]; s.mats = []; s.r = r0; s.y = y0
-    def to(s, r, y, mat=ALLOY):
-        r0, y0 = s.pts[-1]; L = math.hypot(r - r0, y - y0)
-        if L < 1e-6: return s
-        n = max(1, int(math.ceil(L / GRID)))
-        for i in range(1, n + 1): s.pts.append((r0 + (r - r0) * i / n, y0 + (y - y0) * i / n)); s.mats.append(mat)
-        s.r, s.y = r, y; return s
-    def out(s, r, mat=ALLOY): return s.to(r, s.y, mat)
-    def up(s, dy, mat=ALLOY): return s.to(s.r, s.y + dy, mat)
-    def flange(s, r, t, mat=STEEL, c=4.0):
-        s.out(r - c, mat); s.to(r, s.y + c, mat); s.up(t - 2 * c, mat); s.to(r - c, s.y + c, mat); return s
-    def fins(s, root, tip, n, pitch, t, mat=ALLOY):
-        s.out(root, mat)
-        for _ in range(n): s.out(tip, mat); s.to(root, s.y + pitch, mat)     # louvres: flat on top, raked underneath
-        return s
-    def groove(s, depth, h, mat=LINE):
-        r = s.r; s.out(r - depth, ALLOY); s.up(h, mat); s.out(r, ALLOY); return s
-    def dome(s, h, n=12, mat=ALLOY):
-        r, y = s.r, s.y
-        for i in range(1, n + 1):
-            a = pi / 2 * i / n; s.to(r * cos(a) if i < n else 0.0, y + h * sin(a), mat)
-        return s
-    def bm(s, segs=96): return lathe(s.pts, segs, s.mats)
-
 def loft(rings, cap=True):
     """Skin a list of rings (each a list of 3D points, same count)."""
     bm = bmesh.new(); R = [[bm.verts.new(p) for p in ring] for ring in rings]; n = len(rings[0])
@@ -242,452 +212,510 @@ def truss(name, p0, p1, w, bays, chord=14.0, web=9.0, mat=BLACK):
                 a, bb = (k, (k + 1) % 4) if b % 2 == 0 else ((k + 1) % 4, k)
                 put(name, beam(P(a, t), P(bb, t2), web), mat, None, tone)
 
-def rrect(x0, x1, z0, z1, c):
-    """A rectangle with cut corners, counter-clockwise in (x, z)."""
-    return [(x0 + c, z0), (x1 - c, z0), (x1, z0 + c), (x1, z1 - c), (x1 - c, z1), (x0 + c, z1), (x0, z1 - c), (x0, z0 + c)]
+# Structural kit. The face of each casting is stepped back from its load flange.
+S = 'static'
 
-# ================================================================ BASE AND PIER
-def build_base():
-    S = 'static'
-    # two tiers with cut corners, a shadow gap between them
-    put(S, prism(rrect(-1250, 1750, -1020, 1020, 130), 0, 106, 'y', bev=10), GRAPHITE)
-    put(S, prism(rrect(-1090, 1640, -880, 880, 100), 96, 118, 'y'), BLACK)                       # the gap (set back, dark)
-    put(S, prism(rrect(-1060, 1610, -850, 850, 90), 118, Y_DECK, 'y', bev=9), GRAPHITE)
-    put(S, prism(rrect(-1094, 1644, -884, 884, 102), 106, 112, 'y', grid=0), LINE)                 # a line of light in the gap, all the way round
-    # buttress fins along the lower tier: the rhythm that gives the plinth its size
-    for i in range(19):
-        x = -1090 + i * 150.0
-        for sz in (-1, 1):
-            put(S, box(x - 16, x + 16, 0, 96, sz * 1020, sz * 1056, bev=3, grid=0), GRAPHITE)
-    for i in range(12):
-        z = -830 + i * 151.0
-        put(S, box(1750, 1786, 0, 96, z - 16, z + 16, bev=3, grid=0), GRAPHITE)
-    # the north stair: a flight as wide as a city block
-    steps = 9; poly = [(-1020, 106)]
-    for k in range(steps):
-        z = -1020 + 30 + k * 15.5; y = 106 + (k + 1) * (Y_DECK - 106) / steps
-        poly += [(z, 106 + k * (Y_DECK - 106) / steps), (z, y)]
-    poly += [(-850, Y_DECK), (-850, 106)]
-    put(S, prism(poly, -420, 300, 'x', grid=GRID), GRAPHITE)
-    for x in (-452, 332):
-        put(S, box(x - 32, x, 106, Y_DECK + 14, -1020 + 20, -850, bev=4), GRAPHITE)               # cheek walls
-    # plant on the deck. North-east: chiller with a louvred face. South-east: the high-voltage tank
-    put(S, box(1040, 1500, Y_DECK, Y_DECK + 170, -800, -480, bev=10), GRAPHITE)
-    for k in range(14):
-        put(S, box(1070 + k * 30, 1084 + k * 30, Y_DECK + 24, Y_DECK + 150, -812, -800, grid=0), BLACK)
-    put(S, box(1120, 1420, Y_DECK + 170, Y_DECK + 196, -760, -520, bev=5), ALLOY)
-    P = Prof(Y_DECK); P.flange(210, 26); P.out(190); P.up(96); P.fins(182, 196, 6, 13, 6); P.up(30); P.to(150, P.y + 36); P.out(60); P.up(30)
-    P.out(34, CERAMIC)
-    for _ in range(7): P.out(52, CERAMIC); P.up(7, CERAMIC); P.out(34, CERAMIC); P.up(9, CERAMIC)
-    P.out(22, STEEL); P.up(24, STEEL); P.dome(20, 6, STEEL)
-    put(S, P.bm(64), None, T(1180, 0, 690))
-    bolts(S, 198, Y_DECK + 26, 24, 7, 9, axis_M=T(1180, 0, 690))
-    for dx in (240, 420):   # two roughing pumps beside it
-        Q = Prof(0); Q.flange(70, 12); Q.out(62); Q.up(200); Q.fins(56, 66, 5, 12, 5); Q.up(20); Q.dome(26, 6)
-        put(S, Q.bm(40), None, M_axis((1180 + dx, Y_DECK + 70, 560), (0, 0, 1)) @ T(0, -150, 0))
-        put(S, box(1180 + dx - 80, 1180 + dx + 80, Y_DECK, Y_DECK + 20, 420, 700, bev=3, grid=0), BLACK)
-    # the pier: two girders on trestles, the rails, the lead screw that draws the carriage
-    for sz in (-1, 1):
-        put(S, box(-2500, -1040, 122, Y_DECK, sz * 420 - 58, sz * 420 + 58, bev=6), GRAPHITE)
-        put(S, box(-2470, 470, Y_DECK, Y_RAIL, sz * 420 - 15, sz * 420 + 15, bev=3, grid=GRID), STEEL)   # rail
-        put(S, box(-2470, -1060, Y_DECK + 1, Y_DECK + 5, sz * 420 + 26 * sz - 4, sz * 420 + 26 * sz + 4, grid=0), LINE)  # a line of light along each rail
-        put(S, box(-2520, -2470, 122, Y_DECK + 46, sz * 420 - 62, sz * 420 + 62, bev=7, grid=0), BLACK)  # buffer stop
-    for x in (-2400, -2060, -1720, -1380):
-        for sz in (-1, 1):
-            z = sz * 420
-            rings = [[(x - 74, 0, z - 80), (x + 74, 0, z - 80), (x + 74, 0, z + 80), (x - 74, 0, z + 80)],
-                     [(x - 40, 122, z - 52), (x + 40, 122, z - 52), (x + 40, 122, z + 52), (x - 40, 122, z + 52)]]
-            put(S, loft(rings), GRAPHITE)
-            put(S, box(x - 96, x + 96, 0, 16, z - 104, z + 104, bev=4, grid=0), GRAPHITE)
-        put(S, box(x - 24, x + 24, 138, 186, -362, 362, bev=5), GRAPHITE)
-        put(S, beam((x, 20, -380), (x, 132, 380), 16), BLACK); put(S, beam((x, 132, -380), (x, 20, 380), 16), BLACK)
-    put(S, tube([(-2440, 168, 0), (-1050, 168, 0)], 17, 14), STEEL)
-    for x in (-2440, -2060, -1720, -1380, -1070):
-        put(S, box(x - 26, x + 26, 138, 196, -44, 44, bev=5, grid=0), BLACK)                       # screw bearings
-    put(S, box(-2460, -1050, 126, 136, 470, 560, bev=3), BLACK)                                    # cable tray
-    for k in range(46):
-        put(S, box(-2440 + k * 30, -2418 + k * 30, 136, 150, 486, 544, grid=0), BLACK)             # energy chain
+def block(mat, x, y, z, w, h, d, bevel=0, part=S, M=None, grid=0):
+    put(part, box(x-w/2, x+w/2, y-h/2, y+h/2, z-d/2, z+d/2, bevel, 1, grid), mat, M)
 
-# ================================================================ SPECIMEN CHAMBER
-def wall(y0, y1, a0, a1, r_in=CH_R - CH_W, r_out=CH_R, segs=None, mat=ALLOY):
-    segs = segs or max(2, int(abs(a1 - a0) / 3.75))
-    prof = [(r_in, y0), (r_out, y0)]
-    n = max(1, int(math.ceil((y1 - y0) / GRID)))
-    prof += [(r_out, y0 + (y1 - y0) * i / n) for i in range(1, n + 1)]
-    prof += [(r_in, y1)] + [(r_in, y1 - (y1 - y0) * i / n) for i in range(1, n)]
-    if abs(a1 - a0) >= 359.99: return lathe(prof, segs, [mat] * len(prof), closed=True)
-    return lathe(prof, segs, [mat] * len(prof), closed=True, a0=a0, a1=a1)
+def plate(mat, outline, z, depth, bevel=0, part=S, M=None, grid=0):
+    put(part, prism(outline, z-depth/2, z+depth/2, 'z', bevel, 1, grid), mat, M)
 
-def build_chamber():
-    S = 'static'; G = GATE_A; W = WIN_A
-    put(S, wall(Y_DECK, CH_Y1, 180 + G, 270 - W), ALLOY)                 # north-west
-    put(S, wall(Y_DECK, CH_Y1, 270 + W, 360 + 90 - W), ALLOY)            # north-east round to the south viewport
-    put(S, wall(Y_DECK, CH_Y1, 90 + W, 180 - G), ALLOY)                  # south-west
-    put(S, wall(566, CH_Y1, 180 - G, 180 + G), ALLOY)                    # over the gate
-    for c in (270, 90):
-        put(S, wall(Y_DECK, 330, c - W, c + W), ALLOY); put(S, wall(620, CH_Y1, c - W, c + W), ALLOY)
-        # viewport: a proud frame, mullions, glass set back in the wall
-        put(S, wall(306, 330, c - W - 2, c + W + 2, CH_R - 6, CH_R + 46), STEEL); put(S, wall(620, 644, c - W - 2, c + W + 2, CH_R - 6, CH_R + 46), STEEL)
-        for a0 in (c - W - 2, c + W):
-            put(S, wall(306, 644, a0, a0 + 2, CH_R - 6, CH_R + 46, segs=1), STEEL)
-        for k in (-1, 0, 1):
-            put(S, wall(330, 620, c + k * W / 2 - .55, c + k * W / 2 + .55, CH_R - 60, CH_R + 20, segs=1), BLACK)
-        put('glass', wall(330, 620, c - W, c + W, CH_R - 52, CH_R - 44), GLASS)
-        for k in range(15):
-            a = math.radians(c - W + 2 * W * k / 14)
-            for y in (318, 632):
-                put(S, lathe([(6, 0), (6, 7), (4, 9)], 6), STEEL, M_axis((cos(a) * (CH_R + 46), y, sin(a) * (CH_R + 46)), (cos(a), 0, sin(a))))
-    # base ring, belt, cornice
-    for y0, y1, dr in ((Y_DECK, 236, 34), (486, 506, 22), (770, CH_Y1, 30)):
-        for a0, a1 in ((180 + G + 3, 270 - W - 3), (270 + W + 3, 450 - W - 3), (90 + W + 3, 180 - G - 3)):
-            put(S, wall(y0, y1, a0, a1, CH_R - 4, CH_R + dr), ALLOY)
-    # ribs: this is a pressure vessel
-    for a in [304, 312, 338, 353, 367, 389, 409, 418, 120, 137, 221.5, 240.5]:
-        put(S, wall(236, 770, a - .8, a + .8, CH_R - 4, CH_R + 26, segs=1), ALLOY)
-    # gate guides and the lintel housing the gate rises into
-    for s in (-1, 1):
-        a = 180 + s * (G + 2.2)
-        put(S, wall(Y_DECK, 960, a - 2.2, a + 2.2, CH_R - 10, CH_R + 84, segs=2), GRAPHITE)
-        put(S, wall(Y_DECK + 20, 940, a - s * 2.0 - .35, a - s * 2.0 + .35, CH_R + 84, CH_R + 90, segs=1), LINE)
-    put(S, wall(930, 960, 180 - G - 4.4, 180 + G + 4.4, CH_R - 10, CH_R + 84), GRAPHITE)
-    put(S, wall(566, 590, 180 - G, 180 + G, CH_R - 4, CH_R + 40), STEEL)
-    # lid, with its bolt circle
-    P = Prof(CH_Y1); P.out(CH_R + 30); P.flange(CH_R + 62, 50, ALLOY, 8); P.out(720)
-    put(S, P.bm(128)); bolts(S, CH_R + 30, CH_Y1 + 50, 64, 11, 12)
-    # floor inside (the deck shows through the gate otherwise) and a line of light where wall meets lid
-    put(S, lathe([(0, Y_DECK + .5), (CH_R - CH_W, Y_DECK + .5), (CH_R - CH_W, Y_DECK + 2)], 96), BLACK)
-    put(S, wall(772, 780, 0, 360, CH_R - CH_W - 10, CH_R - CH_W, segs=96), LINE)
-    put(S, lathe([(0, CH_Y1 - .5), (CH_R - CH_W, CH_Y1 - .5)], 96), BLACK)
-    # the pole piece: the objective's nose comes down through the lid to just above the slide
-    P = Prof(CH_Y1); P.out(430, BLACK); P.up(-40, BLACK); P.to(300, 700, ALLOY); P.to(150, 632, ALLOY); P.to(120, 624, STEEL); P.out(60, STEEL); P.to(40, 630, BLACK)
-    pts = P.pts[::-1]; put(S, lathe(pts, 96, P.mats[::-1]))
-    put(S, wall(626, 634, 0, 360, 170, 300, segs=64), BLACK)                # backscatter detector ring under it
-    put(S, wall(630, 636, 0, 360, 296, 304, segs=64), LINE)
-    # ports and what hangs on them. North-west: the secondary electron detector, angled down at the specimen
-    def port(a, y, r=70, L=60):
-        d = ang(a); M = M_axis(d * (CH_R - 10), d) @ T(0, 0, 0); M = T(0, y, 0) @ M
-        Q = Prof(0); Q.out(r); Q.up(L - 16); Q.flange(r + 22, 16, STEEL, 3); Q.out(r * .5, BLACK)
-        put(S, Q.bm(32), None, M); bolts(S, r + 12, L, 10, 4, 5, axis_M=M)
-        return d
-    d = port(231, 600, 78, 70)
-    o = d * (CH_R + 60) + Vector((0, 600, 0)); tip = o + (d + Vector((0, .55, 0))).normalized() * 330
-    Q = Prof(0); Q.out(56); Q.up(60); Q.fins(50, 62, 6, 14, 6); Q.up(120); Q.to(40, Q.y + 30); Q.up(30, BLACK)
-    put(S, Q.bm(32), None, M_axis(o, tip - o))
-    put(S, tube(bezier(tip, tip + (tip - o).normalized() * 160, tip + Vector((0, 260, 0)) - d * 200, d * (CH_R - 20) + Vector((0, 800, 0)), 14), 13, 8), BLACK)
-    for a, y in ((320, 420), (345, 640), (40, 420), (128, 640), (160, 420)): port(a, y, 58, 44)
-    # north-east: the X-ray detector with its dewar
-    d = port(330, 610, 70, 60); o = d * (CH_R + 50) + Vector((0, 610, 0)); top = o + (d * .8 + Vector((0, .6, 0))).normalized() * 250
-    put(S, tube([o, top], 44, 20), ALLOY)
-    Q = Prof(0); Q.out(96); Q.flange(104, 14); Q.out(96); Q.up(260); Q.flange(104, 14); Q.out(80); Q.dome(40, 6)
-    put(S, Q.bm(40), None, M_axis(top - Vector((0, 40, 0)), (0, 1, 0)))
-    # east of north: a turbomolecular pump on an elbow
-    d = ang(18); o = d * (CH_R + 150) + Vector((0, 250, 0))
-    Q = Prof(0); Q.flange(108, 14); Q.out(96); Q.up(60); Q.fins(88, 102, 9, 14, 6); Q.up(70); Q.flange(112, 18)
-    put(S, Q.bm(40), None, T(o.x, o.y, o.z)); bolts(S, 100, 0, 16, 5, 6, axis_M=T(o.x, o.y + 290, o.z))
-    put(S, tube(bezier(o + Vector((0, 290, 0)), o + Vector((0, 400, 0)), d * (CH_R + 40) + Vector((0, 420, 0)), d * (CH_R - 20) + Vector((0, 420, 0)), 10), 60, 16), ALLOY)
+def pipe(mat, points, radius, part=S, M=None, seg=8):
+    put(part, tube(points, radius, seg), mat, M)
 
-    # the gate: a curved plate that rises in its guides
-    put('gate', wall(Y_RAIL + 4, 580, 180 - G + .3, 180 + G - .3, CH_R + 6, CH_R + 44), ALLOY)
-    for y in (300, 400, 500):
-        put('gate', wall(y - 9, y + 9, 180 - G + .3, 180 + G - .3, CH_R + 44, CH_R + 62), ALLOY)
-    put('gate', wall(Y_RAIL + 4, Y_RAIL + 12, 180 - G + .3, 180 + G - .3, CH_R + 44, CH_R + 50), LINE)
+def link(mat, a, b, w, h=None, part=S, M=None, bevel=0):
+    put(part, beam(a, b, w, h, bevel), mat, M)
 
-# ================================================================ THE COLUMN
-COLLARS = []   # (y, r) where the limb's brackets take hold
-DRIVES = []    # (y, r) aperture sections
-def build_column():
-    S = 'static'
-    P = Prof(CH_Y1 + 50, 0)
-    # objective lens: the widest drum, sitting on the lid
-    P.flange(724, 36); P.out(690); P.up(46); P.groove(10, 8); P.up(110); P.fins(664, 700, 8, 17, 6); P.up(50); P.groove(10, 8); P.up(44)
-    P.to(610, P.y + 70); P.flange(650, 30); flanges = [(650, P.y)]; walks = []
-    def lens(r, h, nf):
-        P.out(r - 20); P.flange(r + 36, 28); flanges.append((r + 36, P.y)); P.out(r); h1 = (h - 56 - nf * 16 - 46 - 14) * .5
-        P.up(h1 * .55); P.groove(9, 7); P.up(h1 * .45); P.fins(r - 24, r + 8, nf, 16, 6); P.out(r); P.up(h1 * .6); P.groove(9, 7); P.up(h1 * .4)
-        P.to(r - 40, P.y + 46); P.flange(r - 4, 28); flanges.append((r - 4, P.y))
-    def spacer(r, h, coil=False):
-        P.out(r)
-        if coil: P.up(h * .06); P.fins(r - 16, r - 2, int(h * .36 / 9), 9, 5, COIL); P.out(r); P.up(h * .58 - 3)
-        else: P.up(h * .3); P.out(r + 12); P.up(h * .14); P.out(r); P.up(h * .56)
-    y0 = P.y; spacer(330, 260, True); COLLARS.append((y0 + 260 * .74, 332, 0)); coil_y = y0 + 260 * .24
-    lens(470, 400, 6); walks.append((P.y, 466))
-    y0 = P.y; spacer(270, 170); DRIVES.append((y0 + 170 * .37, 282))
-    lens(430, 360, 5)
-    y0 = P.y; spacer(290, 200); COLLARS.append((y0 + 200 * .72, 292, 1)); pump_y = y0 + 200 * .37
-    lens(410, 360, 5); walks.append((P.y, 406))
-    y0 = P.y; spacer(250, 170); DRIVES.append((y0 + 170 * .37, 262))
-    lens(380, 320, 4)
-    y0 = P.y; spacer(240, 180); COLLARS.append((y0 + 180 * .7, 242, 2))
-    # accelerator: a stack of ceramic insulators with grading rings between them
-    P.out(300); P.flange(350, 26); flanges.append((350, P.y)); P.out(240, BLACK)
-    for i in range(14):
-        r = 336 - i * 4.0
-        P.up(8, BLACK); P.to(r, P.y + 6, CERAMIC); P.up(6, CERAMIC); P.to(r - 34, P.y + 8, CERAMIC); P.out(240, BLACK)
-    P.up(8, BLACK); P.out(300); P.flange(346, 24); flanges.append((346, P.y))
-    # the gun, under a spun dome; the high-voltage terminal on top
-    P.out(340); P.up(40); P.groove(9, 7); P.up(130); P.dome(140, 12)
-    top = P.y
-    put(S, P.bm(96))
-    for y, r in walks:   # inspection galleries
-        put(S, wall(y, y + 5, 0, 360, r - 20, r + 74, segs=64), BLACK); put(S, wall(y + 5, y + 15, 0, 360, r + 70, r + 74, segs=64), BLACK)
-    for r, y in flanges: bolts(S, r - 16, y, max(20, int(r / 15)), 8, 9)
-    Q = Prof(top - 14); Q.out(70, BLACK); Q.up(34, BLACK); Q.out(52, CERAMIC)
-    for _ in range(6): Q.out(72, CERAMIC); Q.up(7, CERAMIC); Q.out(52, CERAMIC); Q.up(8, CERAMIC)
-    Q.out(44, STEEL); Q.up(26, STEEL)
-    put(S, Q.bm(40)); hv = Q.y
-    # connector boxes round the scan coils, with their leads
-    y = coil_y - 23
-    for k in range(8):
-        a = 22.5 + k * 45
-        if 150 < a < 210 or a < 40 or a > 330: continue
-        d = ang(a); M = T(0, y, 0) @ M_axis(d * 330, d)
-        put(S, box(-30, 30, 0, 46, -22, 22, bev=4, grid=0), BLACK, M)
-        put(S, tube(bezier(d * 376 + Vector((0, y, 0)), d * 470 + Vector((0, y, 0)), d * 520 + Vector((0, y - 80, 0)), d * 690 + Vector((0, y - 150, 0)), 8), 7, 6), BLACK)
-    # aperture drives: a rod through the wall, a micrometer barrel, a knurled thimble. On the camera's side
-    for (y, r), a in zip(DRIVES, (252, 262)):
-        d = ang(a); M = T(0, y, 0) @ M_axis(d * (r - 6), d)
-        Q = Prof(0); Q.out(64, BLACK); Q.up(40, BLACK); Q.out(19, STEEL); Q.up(250, STEEL); Q.out(46, BLACK); Q.up(120, BLACK)
-        Q.fins(50, 60, 6, 10, 6, STEEL); Q.out(34, STEEL); Q.up(20, STEEL)
-        put(S, Q.bm(32), None, M)
-        put(S, box(-70, 70, 0, 30, -52, 52, bev=5, grid=0), ALLOY, M)
-    # an ion pump on a side arm, north-east
-    (y, r) = (pump_y, 296); d = ang(318); o = d * 560 + Vector((0, y, 0))
-    put(S, tube([d * (r - 6) + Vector((0, y, 0)), o], 44, 16), ALLOY)
-    put(S, box(-110, 110, -130, 130, -100, 100, bev=10, grid=0), BLACK, T(o.x, o.y, o.z) @ M_axis((0, 0, 0), d) @ T(0, 100, 0))
-    for s in (-1, 1): put(S, box(-124, 124, -96, 96, s * 100, s * 100 + s * 22, bev=4, grid=0), ALLOY, T(o.x, o.y, o.z) @ M_axis((0, 0, 0), d) @ T(0, 100, 0))
-    # cooling water: two risers standing off the column on the limb's side, tied in at every flange
-    for a, rr in ((28, 11), (334, 11)):
-        d = ang(a); R = 760
-        put(S, tube([d * R + Vector((0, CH_Y1 + 60, 0)), d * R + Vector((0, ARM_TOP - 220, 0))], rr, 8), STEEL)
-        for r, y in flanges[1:-2:2]:
-            put(S, beam(d * (r - 10) + Vector((0, y - 12, 0)), d * (R + 8) + Vector((0, y - 12, 0)), 10), BLACK)
-    return top, hv
+def disc(part, mat, profile, M=None, n=48):
+    put(part, lathe(profile, n), mat, M)
 
-# ================================================================ THE LIMB
-def arm_x(y):
-    """Front (toward the column) and back of the limb at height y."""
-    def pl(pts):
-        for (y0, x0), (y1, x1) in zip(pts, pts[1:]):
-            if y <= y1: return x0 + (x1 - x0) * max(0.0, (y - y0)) / (y1 - y0)
-        return pts[-1][1]
-    front = pl([(Y_DECK, 990), (930, 990), (1330, 790), (ARM_TOP - 360, 730), (ARM_TOP, 640)])
-    back = pl([(Y_DECK, 1660), (1000, 1660), (2500, 1570), (ARM_TOP - 320, 1340), (ARM_TOP, 1010)])
-    return front, back
+def ring(part, mat, inner, outer, y, h, M=None, n=48, arc=None):
+    p = [(inner,y),(outer,y),(outer,y+h),(inner,y+h)]
+    put(part, lathe(p, n, closed=True, a0=arc[0], a1=arc[1]) if arc else lathe(p,n,closed=True), mat, M)
 
-def build_arm(top, hv):
-    S = 'static'; ZW = WHEEL[2]
-    joints = [640, 1120, 1600, 2080, 2560, 3040, 3520]
-    ys = sorted(set([Y_DECK, 930, 1000, 1330, 2500, ARM_TOP - 360, ARM_TOP - 320, ARM_TOP] + [y for y in (Y_DECK + k * 78.5 for k in range(60)) if y < ARM_TOP]))
-    def ring(y, inset=0.0):
-        f, b = arm_x(y); f += inset; b -= inset; zw = ZW - inset; pts = []
-        n = 8
-        xs = [f + (b - f) * i / n for i in range(n + 1)]
-        ch = [(.26, .34), (.62, .70)]                                   # two channels down each flank
-        def flank(z, xs):
-            out = []
-            for x in xs:
-                t = (x - f) / (b - f); dz = 0
-                for c0, c1 in ch:
-                    if c0 < t < c1: dz = 22
-                out.append((x, y, z - math.copysign(dz, z)))
-            return out
-        fine = sorted(set(xs + [f + (b - f) * t for c in ch for t in (c[0] - .004, c[0] + .004, c[1] - .004, c[1] + .004)]))
-        pts += flank(-zw, fine)
-        nz = 9; pts += [(b, y, -zw + 2 * zw * i / nz) for i in range(1, nz)]
-        pts += flank(zw, fine[::-1])
-        pts += [(f, y, zw - 2 * zw * i / nz) for i in range(1, nz)]
-        return pts
-    rings = []
-    for y in ys:
-        near = [j for j in joints if abs(y - j) < 6]
-        if near: continue
-        rings.append((y, ring(y)))
-    for j in joints:   # a reveal at every lift: the limb is cast in storeys
-        rings += [(j - 5, ring(j - 5)), (j - 4.99, ring(j - 5, 12)), (j + 4.99, ring(j + 5, 12)), (j + 5, ring(j + 5))]
-    rings.sort(key=lambda t: t[0])
-    put(S, loft([r for _, r in rings]), GRAPHITE, tone=.5)
-    # cap block and a parapet
-    f, b = arm_x(ARM_TOP)
-    put(S, box(f - 14, b + 14, ARM_TOP, ARM_TOP + 32, -ZW - 14, ZW + 14, bev=6), GRAPHITE)
-    put(S, box(f + 60, b - 60, ARM_TOP + 32, ARM_TOP + 80, -ZW + 80, ZW - 80, bev=8), BLACK)
-    # brackets: a box beam with gussets, a split collar round the column
-    for y, r, k in COLLARS:
-        f, _ = arm_x(y)
-        put(S, wall(y - 52, y + 52, 0, 360, r + 2, r + 96, segs=64), GRAPHITE)
-        put(S, wall(y - 8, y + 8, 0, 360, r + 96, r + 104, segs=64), LINE)
-        for s in (-1, 1):
-            put(S, box(-(r + 150), -(r + 60), y - 40, y + 40, s * 16, s * 62, bev=5, grid=0), GRAPHITE)        # clamp ears, west
-            put(S, lathe([(10, 0), (10, 12)], 6), STEEL, M_axis((-(r + 105), y, s * 62), (0, 0, s)))
-        put(S, box(r + 70, f + 40, y - 74, y + 74, -150, 150, bev=9), GRAPHITE)
-        for s in (-1, 1):
-            put(S, prism([(r + 150, y + s * 74), (f + 10, y + s * 74), (f + 10, y + s * 300)], -40, 40, 'z', grid=0), GRAPHITE)
-    # service risers on the north flank: pipes in a rack, clamped at every storey
-    for i, (dx, rr) in enumerate(((0, 20), (56, 14), (98, 14), (150, 24), (206, 10))):
-        pts = []
-        for y in (Y_DECK, 930, 1330, 2500, ARM_TOP - 360, ARM_TOP - 40):
-            f, b = arm_x(y); pts.append((f + (b - f) * .78 + dx - 140, y, -ZW - 34))
-        put(S, tube(pts, rr, 8), STEEL if i % 2 else BLACK)
-    for j in joints:
-        f, b = arm_x(j); x = f + (b - f) * .78
-        put(S, box(x - 180, x + 100, j + 30, j + 44, -ZW - 64, -ZW, bev=2, grid=0), BLACK)
-    # the high-voltage cable: off the terminal, over in one arc, down into the head of the limb
-    f, b = arm_x(ARM_TOP)
-    p0 = Vector((0, hv, 0)); p3 = Vector(((f + b) / 2, ARM_TOP + 80, 0))
-    put(S, tube(bezier(p0, p0 + Vector((0, 320, 0)), p3 + Vector((-60, 1100, 0)), p3, 30), 34, 12), BLACK)
-    put(S, lathe([(48, 0), (48, 40), (40, 46)], 20), STEEL, T(p3.x, p3.y, p3.z))
-    # focus: coarse and fine wheels on both flanks, the way a microscope has them. They turn when the stage rises
-    for name, s in (('wheelN', -1), ('wheelS', 1)):
-        x, y = WHEEL[0], WHEEL[1]; z0 = s * ZW
-        M = T(x, y, z0) @ RX(s * pi / 2)                     # local +y = out of the flank
-        Q = Prof(0); Q.out(210); Q.up(26); Q.to(180, 40)
-        put(S, Q.bm(64), GRAPHITE, M)
-        teeth = 96; star = []
-        for i in range(teeth * 2):
-            a = 2 * pi * i / (teeth * 2); rr = 300 if i % 2 else 289; star.append((rr * cos(a), rr * sin(a)))
-        put(name, prism(star, 40, 150, 'y', grid=0), ALLOY, M)
-        Q = Prof(150); Q.out(270, ALLOY); Q.to(250, 162, ALLOY); Q.out(170, BLACK); Q.to(160, 150, BLACK); Q.out(120, ALLOY)
-        put(name, Q.bm(64), None, M)
-        star = []
-        for i in range(120):
-            a = 2 * pi * i / 120; rr = 150 if i % 2 else 143; star.append((rr * cos(a), rr * sin(a)))
-        put(name, prism(star, 150, 250, 'y', grid=0), STEEL, M)
-        Q = Prof(250); Q.out(132, STEEL); Q.to(120, 258, STEEL); Q.out(40, BLACK); Q.up(-6, BLACK)
-        put(name, Q.bm(48), None, M)
-        put(name, box(-6, 6, 163, 166, 180, 262, grid=0), LINE, M)       # index mark on the coarse wheel
+def piston(a, b, radius, part=S):
+    A, B = Vector(a), Vector(b)
+    m = M_axis(A, B-A)
+    L = (B-A).length
+    q = radius
+    for mat, r, y0, y1 in [(BLACK,1.1,0,.13),(ALLOY,1,.13,.54),(GRAPHITE,1.17,.54,.63),
+                            (STEEL,.6,.63,.9),(COIL,.85,.9,.94),(BLACK,1,.94,1)]:
+        disc(part, mat, [(q*r,L*y0),(q*r,L*y1)], m, 16)
 
-# ================================================================ CARRIAGE, STAGE, CRADLE
+def walkway(x0, x1, y, z, width, M=None, part=S):
+    length = x1-x0
+    block(GRAPHITE,(x0+x1)/2,y-6,z,length,12,width,part=part,M=M)
+    for k in (-1,1):
+        zz = z+k*(width/2-3)
+        for h in (10,22):
+            block(STEEL,(x0+x1)/2,y+h,zz,length,2.5,2.5,part=part,M=M)
+        n = max(1, int(length/65))
+        for i in range(n+1):
+            block(ALLOY,x0+length*i/n,y+11,zz,2.4,24,2.4,part=part,M=M)
+    for i in range(int(length/215)):
+        block(SERVICE,x0+90+215*i,y-5,z-width/2-1,49,3,3,part=part,M=M)
+
+def build_bridge():
+    # Cable-driven buffers and spacer ties on the approach span.
+    for x in range(-2300,520,172):
+        if abs(x + 806) < 70: continue
+        block(BLACK,x,150,0,29,30,661,3)
+        block(STEEL,x,164,0,16,8,660)
+    # A deep stiffened transfer bed, with the gap between the runners left open.
+    for sign in (-1, 1):
+        m = Matrix.Diagonal((1,1,sign,1))
+        plate(GRAPHITE,[(-2560,0),(-2560,50),(-2170,184),(630,184),(1150,0)],-419,212,10,M=m,grid=210)
+        block(BLACK,-780,182,-420,3200,35,218,5,M=m,grid=190)
+        block(ALLOY,-821,195,-522,3022,12,22,2,M=m)
+        block(STEEL,-780,207,-420,3140,14,70,2,M=m)
+        for i in range(10):
+            x = -2240+i*285
+            plate(BLACK,[(x,20),(x+45,150),(x+257,150),(x+198,20)],-526,12,4,M=m)
+            link(ALLOY,(x+17,28,-537),(x+198,149,-537),13,8,M=m)
+            block(SERVICE,x+58,164,-535,84,4,6,M=m)
+        block(OXIDE,-2348,223,-420,45,52,130,5,M=m)
+    for x in (-2240,-1620,-1030,-440,150,730):
+        block(BLACK,x,71,0,138,134,650,9)
+    # The leaves slide into pockets on either side. Both leaves clear
+    # the runners; minimum clear width 1074, bogie envelope 1020.
+    for side,part in [(-1,'gateN'),(1,'gateS')]:
+        for face in (-1,1):
+            block(GRAPHITE,-806+face*81,323,side*602,64,646,140,8,grid=124)
+            block(ALLOY,-806+face*97,391,side*682,26,424,29,4)
+            block(BLACK,-806+face*71,392,side*887,41,474,443,6,grid=167)
+            for i in range(4):
+                block(GRAPHITE,-806+face*97,377,side*(726+i*102),36,411,32,3)
+        block(BLACK,-806,655,side*810,214,46,565,6,grid=150)
+        block(STEEL,-806,198,side*834,175,38,611,5,grid=150)
+        block(SERVICE,-806,679,side*818,39,6,359)
+        block(BLACK,-806,422,side*261,66,404,522,3,part)
+        for i in range(7):
+            block(GRAPHITE,-806,263+54*i,side*261,80,46,522,4,part)
+        block(ALLOY,-806,603,side*261,85,42,522,5,part)
+        block(SERVICE,-806,624,side*190,32,4,265,0,part)
+
 def build_stage():
-    C = 'carriage'
-    for sx in (-1, 1):
-        for sz in (-1, 1):
-            put(C, box(sx * 330 - 80, sx * 330 + 80, Y_RAIL + 2, 276, sz * 420 - 52, sz * 420 + 52, bev=7, grid=0), BLACK)
-            for dx in (-44, 44):
-                put(C, lathe([(27, -20), (27, 20)], 20), STEEL, M_axis((sx * 330 + dx, Y_RAIL + 27, sz * 420), (0, 0, 1)))
-    for sz in (-1, 1): put(C, box(-460, 460, 252, 290, sz * 420 - 48, sz * 420 + 48, bev=6), GRAPHITE)
-    for x in (-420, -140, 140, 420): put(C, box(x - 30, x + 30, 246, 286, -380, 380, bev=5), GRAPHITE)
-    put(C, box(-470, 470, 286, Y_CAR, -492, 492, bev=5), ALLOY)
-    put(C, box(-470, -462, 290, 296, -492, 492, grid=0), LINE, T(-.5, 0, 0))
-    # two crossed slides, with their micrometer drives
-    put(C, box(-420, 420, Y_CAR, 326, -420, 420, bev=5), ALLOY); put(C, box(-400, 400, 330, 352, -396, 396, bev=5), ALLOY)
-    for sz in (-1, 1): put(C, box(-420, 420, 322, 334, sz * 300 - 30, sz * 300 + 30, bev=2, grid=0), STEEL)
-    for M in (M_axis((-420, 313, 250), (-1, 0, 0)), M_axis((240, 341, -396), (0, 0, -1))):
-        Q = Prof(0); Q.out(30, BLACK); Q.up(24, BLACK); Q.out(11, STEEL); Q.up(40, STEEL); Q.out(22, BLACK); Q.up(70, BLACK); Q.fins(24, 30, 4, 8, 5, STEEL)
-        put(C, Q.bm(24), None, M)
-    # four screw jacks
-    for sx in (-1, 1):
-        for sz in (-1, 1):
-            Q = Prof(352); Q.out(46, BLACK); Q.up(16, BLACK); Q.out(20, STEEL); Q.up(LIFT + 44, STEEL)
-            put(C, Q.bm(24), None, T(sx * 340, 0, sz * 250))
-    S = 'stage'
-    put(S, box(-400, 400, Y_STAGE - 26, Y_STAGE, -440, 400, bev=6), ALLOY)
-    for sx in (-1, 1):
-        for sz in (-1, 1):
-            Q = Prof(Y_STAGE - 46); Q.out(44, STEEL); Q.up(20, STEEL)
-            put(S, Q.bm(24), None, T(sx * 340, 0, sz * 250))
-    put(S, wall(Y_STAGE, Y_STAGE + 3, 0, 360, 296, 304, segs=64, mat=BLACK), BLACK)
-    for sx in (-1, 1):   # trunnion pedestals
-        put(S, prism([(PIV_Z - 62, Y_STAGE - 26), (PIV_Z + 62, Y_STAGE - 26), (PIV_Z + 44, PIV_Y + 30), (PIV_Z - 44, PIV_Y + 30)], sx * 400 - 24, sx * 400 + 24, 'x', bev=5, grid=0), GRAPHITE)
-        put(S, lathe([(44, -6), (44, 6)], 24), STEEL, M_axis((sx * 426, PIV_Y, PIV_Z), (sx, 0, 0)))
-    # the tilt drive: a worm on the stage under the cradle's sector
-    put(S, tube([(-376, Y_STAGE + 16, PIV_Z + 110), (-300, Y_STAGE + 16, PIV_Z + 110)], 15, 12), STEEL)
+    # Split bogies, levelling cylinders, open octagonal table and transmissive well.
+    c, s, r = 'carriage', 'stage', 'cradle'
+    for sign in (-1,1):
+        m = Matrix.Diagonal((1,1,sign,1))
+        plate(GRAPHITE,[(-479,256),(-421,222),(420,222),(479,256),(389,327),(-389,327)],-414,152,7,c,m,100)
+        for side in (-1,1):
+            ax = T(side*337,266,-485) @ RX(-pi/2)
+            disc(c,BLACK,[(52,-130),(52,8),(45,16)],ax,24)
+            disc(c,STEEL,[(30,16),(30,21),(18,21),(18,25)],ax,24)
+            block(ALLOY,side*337,304,-334,146,52,132,6,c,m)
+            disc(c,BLACK,[(54,322),(54,350)],m @ T(side*337,0,-298),24)
+            disc(s,STEEL,[(32,248),(32,369)],m @ T(side*337,0,-298),24)
+            disc(s,ALLOY,[(48,350),(48,374)],m @ T(side*337,0,-298),24)
+        block(BLACK,0,270,-491,485,52,7,3,c,m)
+        block(OXIDE,-150,271,-497,120,15,6,0,c,m)
+        for i in range(15): block(STEEL,-36+i*18,270,-497,6,35,6,0,c,m)
+        block(GRAPHITE,sign*315,290,0,108,55,773,6,c)
+        plate(ALLOY,[(-414,370),(-376,351),(376,351),(414,370),(414,398),(-414,398)],-373,120,4,s,m)
+        block(GRAPHITE,0,380,-438,620,27,10,2,s,m)
+        for x in (-273,273): block(LINE,x,381,-446,55,6,6,0,s,m)
+        for i in range(33):
+            block(STEEL,(i-16)*12,382,-445,1.6,16 if i%4==0 else 8,5,0,s,m)
+        block(ALLOY,sign*360,375,0,80,46,656,4,s)
+        block(BLACK,sign*402,381,0,14,35,490,3,s)
+        # Twin retaining jaws and ways for the stage micrometer.
+        for x in (-233,233):
+            block(ALLOY,x,354,-452,93,15,44,2,s,m)
+            for dx in (-26,26):
+                disc(s,STEEL,[(7,358),(7,366)],m @ T(x+dx,0,-459),6)
+        for i in range(4):
+            block(COIL,0,308+i*8,-419,431,4,127,0,c,m)
+        # Trunnion bearings and sector drive.
+        put(s,prism([(-437,365),(-284,365),(-309,461),(-354,504),(-411,504),(-437,465)],
+                    sign*406,sign*450,'x',6,1,0),GRAPHITE)
+        axle=M_axis((sign*440,PIV_Y,PIV_Z),(sign,0,0))
+        ring(s,STEEL,39,53,0,14,axle,32)
+        disc(r,BLACK,[(36,0),(36,20)],axle,32)
+        block(OXIDE,0,22,0,50,4,7,0,r,axle)
+        bolts(r,28,20,6,3,4,axis_M=axle)
+    disc(c,BLACK,[(295,224),(328,261),(328,294),(306,316)],n=64)
+    ring(c,COIL,240,296,316,9,n=64)
+    ring(s,GRAPHITE,254,317,315,64,n=64)
+    ring(s,STEEL,240,316,379,8,n=64)
+    ring(s,LINE,245,251,387,3,n=64)
+    disc(s,BLACK,[(249,330),(249,364)],n=64)
+    disc(s,GLASS,[(237,364),(237,382)],n=64)
+    for i in range(8):
+        ring(s,ALLOY,256,310,386,8,n=8,arc=(45*i+2,45*i+42))
+        block(GRAPHITE,289,365,0,135,27,54,4,s,RY(i*pi/4))
+    # The glass stays visible edge-to-edge. Only the margin is gripped.
+    y,z = PIV_Y+SLIDE_UP,PIV_Z+SLIDE_OFF
+    for sign in (-1,1):
+        for i in range(7):
+            disc(r,BLACK,[(23,-3),(23,3)],M_axis((sign*(66+i*37),PIV_Y,PIV_Z),(sign,0,0)),20)
+        block(GRAPHITE,sign*379,y+455,z+24,18,354,19,3,r)
+        for j in range(5):
+            block(COIL,sign*378,y+454+j*12,z+11,16,6,7,1,r)
+        # The shoe rides up the end of the fork on a polished rod.
+        block(STEEL,sign*369,y+638,z-2,15,221,15,3,'latch')
+        block(GRAPHITE,sign*369,y+559,z-2,26,172,33,4,r)
+        for x in (-317,-279,279,317):
+            disc(r,STEEL,[(4,-2),(4,3)],M_axis((x,y+4,z+sign*51),(0,0,sign)),6)
+    pipe(STEEL,[(-450,PIV_Y,PIV_Z),(450,PIV_Y,PIV_Z)],19,r,seg=16)
+    block(BLACK,0,y-14,z,768,28,86,4,r)
+    for sign in (-1,1):
+        block(ALLOY,0,y+12,z+sign*32,768,24,18,3,r)
+        for x in (-278,278):
+            block(GRAPHITE,x,y+15,z+sign*39,116,56,22,4,r)
+            block(OXIDE,x,y+21,z+sign*51,51,8,3,0,r)
+        part='clip' if sign<0 else r
+        plate(ALLOY,[(sign*342,y),(sign*392,y),(sign*392,y+114),(sign*342,y+167)],z,84,5,part)
+        block(BLACK,sign*343,y+75,z,5,132,44,1,part)
+        # Paired fork spars carry two independent shoes instead of crossing the section.
+        plate(GRAPHITE,[(sign*342,y+65),(sign*389,y+16),(sign*389,y+278),(sign*367,y+700),(sign*342,y+700)],z+40,30,4,r)
+        block(STEEL,sign*353,y+398,z+22,15,551,4,1,r)
+        block(ALLOY,sign*362,y+332,z+22,30,117,13,2,r)
+        block(STEEL,sign*356,y+668,z+36,12,206,12,0,'latch')
+        plate(BLACK,[(sign*181,y+681),(sign*390,y+681),(sign*390,y+731),(sign*272,y+731)],z,85,5,'latch')
+        block(ALLOY,sign*300,y+677,z-36,156,42,26,3,'latch')
+        block(LINE,sign*303,y+679,z-50,73,5,3,0,'latch')
+        for i in range(9): block(STEEL,sign*(269+12*i),y+713,z-43,4,17,3,0,'latch')
 
-    # the cradle, modelled upright. The slide stands in x ±340, from sy0 up, with its mid-plane at sz
-    R = 'cradle'; sy0 = PIV_Y + SLIDE_UP; sz = PIV_Z + SLIDE_OFF; h = SLIDE; t = 24.0
-    put(R, tube([(-440, PIV_Y, PIV_Z), (440, PIV_Y, PIV_Z)], 20, 16), STEEL)
-    put(R, box(-384, 384, sy0 - 22, sy0, sz - t - 16, sz + t + 16, bev=4), ALLOY)                    # floor of the channel
-    put(R, box(-384, 384, sy0, sy0 + 34, sz - t - 16, sz - t - 3, bev=3, grid=0), ALLOY)             # north lip (low: the specimen must show)
-    put(R, box(-384, 384, sy0, sy0 + 50, sz + t + 3, sz + t + 16, bev=3, grid=0), ALLOY)
-    put(R, box(344, 384, sy0, sy0 + 110, sz - t - 16, sz + t + 16, bev=4, grid=0), ALLOY)            # east stop
-    put(R, box(341.5, 344.5, sy0 + 6, sy0 + 100, sz - t, sz + t, grid=0), BLACK)                     # its pad
-    for sx in (-1, 1):   # back frame (under the slide once it lies flat)
-        put(R, box(sx * 344, sx * 384, sy0 + 50, sy0 + h + 30, sz + t + 3, sz + t + 40, bev=4), ALLOY)
-        put(R, box(sx * 384, sx * 384 + sx * 6, sy0 + 60, sy0 + h, sz + t + 16, sz + t + 22, grid=0), LINE)
-        # sector plate for the tilt drive
-        seg = [(PIV_Z, PIV_Y)] + [(PIV_Z + 140 * cos(a), PIV_Y + 140 * sin(a)) for a in [math.radians(-4 + 98 * i / 12) for i in range(13)]]
-        put(R, prism(seg, sx * 392 - 7, sx * 392 + 7, 'x', grid=0), STEEL)
-    put(R, box(-344, 344, sy0 + h - 10, sy0 + h + 30, sz + t + 3, sz + t + 40, bev=4), ALLOY)
-    put(R, box(-344, 344, sy0 + h * .5 - 20, sy0 + h * .5 + 20, sz + t + 8, sz + t + 36, bev=4), ALLOY)
-    for sx in (-1, 1):
-        put(R, beam((sx * 344, sy0 + 50, sz + t + 22), (0, sy0 + h * .5 - 20, sz + t + 22), 22, 18), ALLOY)
-        put(R, beam((sx * 344, sy0 + h - 10, sz + t + 22), (0, sy0 + h * .5 + 20, sz + t + 22), 22, 18), ALLOY)
-    # latch: the bar that comes down on the slide's top edge. Modelled closed
-    L = 'latch'
-    put(L, box(-384, 384, sy0 + h, sy0 + h + 34, sz - t - 16, sz + t + 16, bev=4), ALLOY)
-    put(L, box(-384, 384, sy0 + h - 26, sy0 + h, sz - t - 16, sz - t - 3, bev=3, grid=0), ALLOY)
-    put(L, box(-384, 384, sy0 + h - 1.5, sy0 + h + 1.5, sz - t, sz + t, grid=0), BLACK)
-    for sx in (-1, 1): put(L, box(sx * 300 - 20, sx * 300 + 20, sy0 + h + 34, sy0 + h + 50, sz - 14, sz + 14, bev=3, grid=0), STEEL)
-    # clip: closes the west end once the slide is home. Modelled closed
-    K = 'clip'
-    put(K, box(-384, -344, sy0, sy0 + 110, sz - t - 16, sz + t + 16, bev=4, grid=0), ALLOY)
-    put(K, box(-344.5, -341.5, sy0 + 6, sy0 + 100, sz - t, sz + t, grid=0), BLACK)
+def build_arm():
+    # Off-axis C frame. Load bypasses the optical path via two separated cheeks.
+    foot = [(510,0),(3270,0),(3120,364),(2170,1080),(1950,1480),
+            (1270,1680),(1120,954),(932,654),(510,474)]
+    elbow = [(984,1410),(1100,1850),(1920,3410),(1750,3850),(2110,4030),
+             (2610,3490),(2520,3110),(1810,1370)]
+    crown = [(-462,3580),(285,3580),(748,3810),(1820,3270),(2290,3550),
+             (2180,4090),(755,4700),(156,4700),(-462,4310)]
+    for s in (-1,1):
+        m=Matrix.Diagonal((1,1,s,1))
+        plate(STONE,foot,-472,410,54,M=m,grid=250)
+        plate(GRAPHITE,elbow,-446,355,52,M=m,grid=200)
+        plate(BLACK,crown,-322,380,46,M=m,grid=225)
+        # Recess between the diagonal compression flange and the tie rod.
+        plate(ALLOY,[(1090,1770),(1390,1810),(2110,3150),(2110,3460),(1920,3350)],-646,85,18,M=m,grid=165)
+        plate(BLACK,[(1920,1930),(2070,1960),(2580,3200),(2510,3570),(2250,3240)],-659,85,13,M=m,grid=210)
+        plate(GRAPHITE,[(152,4160),(465,3910),(1820,3380),(2150,3690),(2110,3990),(695,4575),(286,4575)],-532,152,26,M=m,grid=190)
+        plate(ALLOY,[(535,4480),(684,4480),(2060,3915),(2060,3835)],-627,48,8,M=m,grid=220)
+        link(BLACK,(535,4110,-625),(1790,3600,-625),82,100,M=m,bevel=10)
+        for i in range(13):
+            block(STEEL,865+i*66,3977-i*26,-677,12,48,6,M=m)
+        link(GRAPHITE,(1620,1520,-765),(2260,3190,-765),85,92,M=m,bevel=13)
+        for i in range(2):
+            piston((895+i*185,0,-742*s),(1490+i*125,1490,-742*s),85-i*21)
+        # The return and high-tension lines describe the void inside the spine.
+        for i in range(4):
+            path=bezier((274+i*28,2840,-317*s),(950+i*76,3060,-361*s),
+                        (726+i*152,1640,-395*s),(1340+i*109,1580,-410*s))
+            pipe(BLACK if i!=1 else COIL,path,43 if i==0 else 25)
+        for x,y,r in [(1650,1540,535),(2190,3490,320)]:
+            ax=T(x,y,-625*s) @ RX(-s*pi/2)
+            disc(S,BLACK,[(r,-470),(r,58),(.92*r,110)],ax,64)
+            ring(S,ALLOY,.79*r,.94*r,107,25,ax,64)
+            ring(S,COIL,.695*r,.74*r,110,42,ax,64)
+            bolts(S,.862*r,132,24,11,12,axis_M=ax)
+            part=('wheelN' if s==1 else 'wheelS') if r>400 else S
+            disc(part,GRAPHITE,[(.65*r,108),(.65*r,170),(.5*r,211)],ax)
+            ring(part,STEEL,.27*r,.4*r,212,12,ax)
+            disc(part,BLACK,[(.265*r,210),(.265*r,244)],ax)
+            for j in range(4):
+                block(OXIDE if j==0 else ALLOY,0,224,.34*r,23,15,.31*r,2,part,ax @ RY(j*pi/2))
+        for i in range(3):
+            pipe(BLACK,bezier((2060,1280-i*78,-538*s),(2930,1390,-540*s),
+                             (3300,542,-281*s),(4130,467+i*145,-282*s)),58)
+    # A service path and inspection hatch establish a much smaller scale.
+    walkway(1086,2180,960,-1030,136)
+    for x in (1110,1550,2020):
+        link(GRAPHITE,(x,945,-1065),(x,732,-580),43,42,bevel=5)
+    for i in range(2):
+        block(BLACK,1440+260*i,813,-745,225,153,52,11)
+        block(SERVICE,1440+260*i,844,-776,114,7,12)
+    for i in range(5):
+        block(ALLOY,2455+i*76,341-i*26,-703,24,447-i*40,89,5,M=None)
+    # Differential focus spindle, deliberately exposed in the load frame.
+    for i in (-1,1):
+        piston((1280,1630,i*167),(2010,3680,i*167),160)
+    plate(BLACK,[(1090,380),(1490,340),(1870,3120),(2000,3990),(1580,3900)],0,380,18,grid=270)
+def build_optics():
+    # Suspended ceramic column. Wide head, exposed field cage, tapered lower bell.
+    disc(S,BLACK,[(238,1550),(382,1830),(382,3010),(313,3420),(316,4670),(245,4900)])
+    for i in range(8):
+        m=RY(i*pi/4)
+        put(S,prism([(-145,4490),(145,4490),(138,4920),(54,5270),(-54,5270),(-138,4920)],
+                    315,410,'z',14,1,165),ALLOY if i%3 else GRAPHITE,m)
+        block(STEEL,0,4910,302,55,826,32,7,M=m)
+    disc(S,GRAPHITE,[(192,4710),(174,5295),(126,5370)])
+    for i in (-1,1):
+        pipe(BLACK,bezier((0,5270,96*i),(-128,5950,625*i),(2125,4520,123*i),(1900,4090,100*i)),37)
+    # Four asymmetric, book-matched shields flank the optical axis.
+    for i in range(4):
+        m=RY(pi*.5*i+pi/6)
+        outer=[(-332,3120),(-245,2450),(-75,1960),(160,2010),(346,2810),(346,4090),
+               (182,4410),(-182,4410),(-332,4100)]
+        plate(GRAPHITE,outer,412,224,24,M=m,grid=188)
+        plate(CERAMIC if i in (1,2) else ALLOY,
+              [(-321,3140),(-217,2540),(-55,2100),(44,2160),(69,4080),(-171,4320),(-321,4020)],
+              564,144,18,M=m,grid=170)
+        plate(ALLOY,[(162,2230),(302,2860),(302,3990),(133,4220),(133,2890)],546,88,14,M=m,grid=160)
+        block(BLACK,0,3440,644,78,890,27,7,M=m)
+        block(OXIDE,0,3740,661,62,254,12,M=m)
+        for j in range(3):
+            block(STEEL,0,3530-j*45,661,55,14,12,M=m)
+        for j in range(3):
+            block(COIL if j==0 else STEEL,346+j*48,3000,356-j*48,29,1780,32,3,M=m)
+        for y in (2570,2980,3580):
+            block(BLACK,368,y,360,173,66,162,9,M=m)
+            block(LINE,370,y,444,90,9,8,M=m)
+        for j in range(10):
+            block(BLACK,223,3230+j*28,591,112,11,17,M=m)
+    # Split catwalk around the field housing with a service gap at the cable ports.
+    for arc in [(18,128),(222,376)]:
+        ring(S,GRAPHITE,474,726,2320,21,n=42,arc=arc)
+        for y in (2356,2370):
+            ring(S,STEEL,721,724,y,3,n=42,arc=arc)
+        for j in range(arc[0],arc[1]+1,6):
+            m=RY(-math.radians(j))
+            block(ALLOY,722,2354,0,3,33,3,M=m)
+            if (j-arc[0])%24==0:
+                link(BLACK,(692,2324,0),(477,2200,0),16,15,M=m)
+                block(SERVICE,711,2319,0,24,6,38,M=m)
+    # Soft loop from lens high-voltage socket to the outer bus.
+    for i in range(3):
+        pipe(BLACK if i!=2 else COIL,bezier((-315,3600+i*88,-414),(-1460,3330,-1110),
+             (-1340,2140,-740-i*98),(-481,1870+i*50,-307)),29 if i else 57,seg=10)
+    disc(S,GRAPHITE,[(331,1570),(550,1770),(546,2030),(420,2280)],n=64)
+    for i in range(12):
+        m=RY(2*pi*i/12)
+        plate(ALLOY if i%3 else GRAPHITE,[(-87,1620),(87,1620),(149,1870),(98,2170),(-98,2170),(-149,1870)],
+              536,102,12,M=m,grid=120)
+        block(BLACK,0,1900,591,120,159,28,4,M=m)
+        block(LINE,0,1944,606,74,9,4,M=m)
+        block(STEEL,0,1880,605,88,40,7,M=m)
+    # Field cage with gaps between the return yokes. The sleeves ride on its rails.
+    ring(S,BLACK,270,457,1380,275,n=64)
+    ring(S,COIL,435,472,1460,130,n=64)
+    for i in range(8):
+        m=RY((i+.5)*pi/4)
+        block(GRAPHITE,0,1476,498,127,389,142,12,M=m,grid=135)
+        block(STEEL,0,1436,574,33,314,12,2,M=m)
+    for side,part in [(-1,'shieldL'),(1,'shieldR')]:
+        for i in range(3):
+            m=RY(side*(pi/6+i*pi/3))
+            plate(ALLOY if i!=1 else GRAPHITE,[(-231,1420),(-254,1230),(-171,958),(-64,885),
+                  (144,926),(253,1255),(253,1420)],435,184,21,part,m,128)
+            plate(GRAPHITE,[(-118,1164),(-44,967),(89,993),(144,1164),(144,1338),(-118,1338)],
+                  537,36,8,part,m)
+            block(BLACK,0,1223,558,178,106,21,5,part,m)
+            block(LINE,0,1255,571,110,8,9,0,part,m)
+            for j in range(3): block(STEEL,0,1219-j*17,571,134,5,5,0,part,m)
+            block(STEEL,0,1440,408,115,120,106,5,part,m)
+            for j in (-1,1):
+                pipe(BLACK,[(j*187,1361,522),(j*187,1255,541),(j*143,1070,538)],12,part,m)
+    # The cheek saddles telescope out on a pair of linear rails.
+    for z in (-238,238):
+        block(BLACK,0,1570,z,1290,132,100,12)
+        for sign in (-1,1):
+            block(STEEL,sign*462,1527,z,426,49,53,5,'shieldL' if sign<0 else 'shieldR')
+    # The terminal aperture is a real bore. The nested cartridge travels down through the jaws.
+    l='objective'
+    disc(l,BLACK,[(178,POLE+70+STROKE),(235,1330),(235,1720)],n=64)
+    put(l,lathe([(60,1098),(123,1098),(133,1108),(133,1146),(198,1200),(210,1200),
+                 (222,1214),(222,1260),(182,1260),(95,1178),(60,1178)],72,closed=True),STEEL)
+    ring(l,BLACK,52,108,1097,9,n=64)
+    ring(l,LINE,56,67,1095,4,n=64)
+    ring(l,COIL,130,153,1141,12,n=64)
+    ring(l,ALLOY,207,258,1265,58,n=64)
+    bolts(l,235,1260,24,7,8)
+    for i in range(12):
+        m=RY(i*pi/6)
+        block(STEEL,0,1442,236,34,246,28,4,l,m)
+        block(GRAPHITE,0,1362,251,57,68,19,2,l,m)
+    # Graduations are milled into the focusing skirt. Long strokes index the fasteners.
+    ring(l,BLACK,195,228,1217,34,n=72)
+    for i in range(96):
+        block(STEEL,0,1234,228,2.8,26 if i%4==0 else 11,3,0,l,RY(i*pi/48))
+    for j in range(8):
+        ring(l,GRAPHITE,246,264,1276,38,n=7,arc=(45*j+2,45*j+42))
+        block(COIL,0,1296,263,39,12,5,1,l,RY(pi*j/4))
+    ring(l,BLACK,110,136,1121,9,n=72)
+    ring(l,COIL,125,137,1111,6,n=72)
+    bolts(l,94,1090,16,3,9)
+    disc('glass',GLASS,[(52,1102),(52,1107)],n=48)
 
-# ================================================================ THE DISPLAY
-def build_screen():
-    S = 'static'
-    M = Matrix((( SCR_R.x, SCR_U.x, SCR_N.x, SCR_C.x), (SCR_R.y, SCR_U.y, SCR_N.y, SCR_C.y), (SCR_R.z, SCR_U.z, SCR_N.z, SCR_C.z), (0, 0, 0, 1)))
-    W, H = SCR_W / 2, SCR_H / 2; bz = 110.0   # bezel width
-    # bezel: four bars, chamfered toward the glass and lapping 10 m over it
-    G = SCR_GLASS
-    put(S, prism([(-W - bz, -150), (-W - bz, 0), (-W, 0), (-W + 10, G), (-W + 10, -150)], -H - bz, H + bz, 'y'), BLACK, M)
-    put(S, prism([(W + bz, 0), (W + bz, -150), (W - 10, -150), (W - 10, G), (W, 0)], -H - bz, H + bz, 'y'), BLACK, M)
-    put(S, prism([(-150, H + bz), (0, H + bz), (0, H), (G, H - 10), (-150, H - 10)], -W - bz, W + bz, 'x'), BLACK, M)
-    put(S, prism([(0, -H - bz), (-150, -H - bz), (-150, -H + 10), (G, -H + 10), (0, -H)], -W - bz, W + bz, 'x'), BLACK, M)
-    put(S, box(-W - 4, W + 4, -H - 4, H + 4, SCR_GLASS - 30, SCR_GLASS - 8), BLACK, M)           # the panel's backing
-    # body behind the panel, and a field of cooling fins on its back
-    put(S, box(-W - 60, W + 60, -H - 60, H + 60, -260, -150, bev=10), GRAPHITE, M)
-    for i in range(33):
-        u = -W + 60 + i * (2 * W - 120) / 32
-        put(S, box(u - 11, u + 11, -H + 40, H - 40, -330, -260, grid=GRID * 2), ALLOY, M, tone=.5)
-    for v in (-H * .62, 0, H * .62):
-        put(S, box(-W - 40, W + 40, v - 34, v + 34, -356, -256, bev=6), GRAPHITE, M)
-    # apron under the lower edge: a sill with one line of light (the standby lamp)
-    put(S, box(-W - bz, W + bz, -H - bz - 80, -H - bz, -150, 10, bev=8), GRAPHITE, M)
-    put(S, box(-W * .5, W * .5, -H - bz - 46, -H - bz - 38, 10, 13, grid=0), LINE, M)
-    for k in range(-6, 7):
-        if k: put(S, box(k * 180 - 3, k * 180 + 3, -H - bz - 60, -H - bz - 20, 10, 12, grid=0), STEEL, M)
-    # corner clamps
-    for su in (-1, 1):
-        for sv in (-1, 1):
-            put(S, box(su * (W + bz) - 26, su * (W + bz) + 26, sv * (H + bz) - 90, sv * (H + bz) + 26, -170, 14, bev=6, grid=0), GRAPHITE, M)
-    # two masts behind, raking props to the ground, bracing between
-    gy = -SCR_C.y            # ground, in screen coordinates
-    for su in (-1, 1):
-        u = su * W * .58
-        rings = [[(u - 150, gy, -420), (u + 150, gy, -420), (u + 150, gy, -660), (u - 150, gy, -660)],
-                 [(u - 110, -H, -360), (u + 110, -H, -360), (u + 110, -H, -560), (u - 110, -H, -560)],
-                 [(u - 80, H + 200, -356), (u + 80, H + 200, -356), (u + 80, H + 200, -480), (u - 80, H + 200, -480)]]
-        dense = []
-        for A, B in zip(rings, rings[1:]):
-            n = max(1, int(abs(B[0][1] - A[0][1]) / GRID))
-            for i in range(n): dense.append([tuple(Vector(a).lerp(Vector(b), i / n)) for a, b in zip(A, B)])
-        dense.append(rings[-1])
-        put(S, loft(dense), GRAPHITE, M)
-        put(S, box(u - 210, u + 210, gy, gy + 30, -740, -340, bev=8), GRAPHITE, M)
-        put(S, box(u - 130, u + 130, H + 200, H + 236, -520, -330, bev=8), GRAPHITE, M)
-        truss(S, M @ Vector((u, H * .7, -500)), M @ Vector((u, gy + 30, -1500)), 120, 9, 20, 12, GRAPHITE)
-        put(S, box(u - 150, u + 150, gy, gy + 44, -1620, -1380, bev=8), GRAPHITE, M)
-        for v in (-H * .62, 0, H * .62):
-            put(S, box(u - 70, u + 70, v - 30, v + 30, -372, -330, bev=4, grid=0), GRAPHITE, M)
-    for v, v2 in ((gy + 200, gy + 520), (gy + 520, gy + 200), (-H * .2, H * .9), (H * .9, -H * .2)):
-        put(S, beam(M @ Vector((-W * .58, v, -500)), M @ Vector((W * .58, v2, -500)), 26, grid=GRID * 2), BLACK)
-    for v in (gy + 200, gy + 520, H * .9):
-        put(S, beam(M @ Vector((-W * .58, v, -500)), M @ Vector((W * .58, v, -500)), 34, grid=GRID * 2), BLACK)
-    # the trunk that joins it to the instrument: a lattice boom from the limb to the near edge of the display,
-    # carrying the signal lines, with one pylon under its middle. It lands on the edge, not the back: the instrument
-    # stands in front of the display, and a boom to the back would cross the picture when the camera faces it
-    a = Vector((1300, 1700, WHEEL[2])); b = M @ Vector((-(W + bz) - 40, 380, -230)); mid = a.lerp(b, .52)
-    put(S, box(-(W + bz) - 120, -(W + 50), 270, 490, -310, -150, bev=10, grid=0), GRAPHITE, M)
-    put(S, box(1180, 1420, 1610, 1790, WHEEL[2] - 10, WHEEL[2] + 70, bev=10), GRAPHITE)
-    truss(S, a + Vector((0, 0, 70)), b, 130, 22, 20, 11, BLACK)
-    for dy, rr, mat in ((-30, 22, BLACK), (10, 15, STEEL), (36, 15, BLACK)):
-        put(S, tube([a + Vector((0, dy, 70)), b + Vector((0, dy, 0))], rr, 8), mat)
-    truss(S, Vector((mid.x, 0, mid.z)), Vector((mid.x, mid.y - 70, mid.z)), 150, 12, 22, 12, GRAPHITE)
-    put(S, box(mid.x - 150, mid.x + 150, 0, 36, mid.z - 150, mid.z + 150, bev=8), GRAPHITE)
-    put(S, box(mid.x - 110, mid.x + 110, mid.y - 76, mid.y - 60, mid.z - 110, mid.z + 110, bev=4, grid=0), GRAPHITE)
-    # a duct along the ground as well, from the plinth to the display's foot
-    c = Vector((300, 0, 1020)); d = M @ Vector((-W * .58, gy, -540)); d.y = 0
-    put(S, beam(c + Vector((0, 22, 0)), d + Vector((0, 22, 0)), 90, 44, bev=5, grid=GRID * 2), GRAPHITE)
-    put(S, beam(c + Vector((0, 45, 0)), d + Vector((0, 45, 0)), 8, 3), LINE)
+def build_station():
+    # The near face of the chamber stays open to the camera. Retractable collectors
+    # flank the stage from the back and from the east, leaving the west gate free.
+    for a,part in [(0,'probeE'),(-pi*.5,'probeS')]:
+        m=RY(a)
+        plate(STONE,[(663,0),(1170,0),(1090,1120),(934,1330),(728,1150)],0,714,31,M=m,grid=150)
+        block(GRAPHITE,774,629,0,226,992,641,25,M=m,grid=170)
+        block(BLACK,682,836,0,196,306,395,12,M=m)
+        ax=m @ T(680,852,0) @ RZ(pi*.5+INCLINE)
+        disc(S,ALLOY,[(165,-69),(165,72),(149,85)],ax,40)
+        ring(S,BLACK,108,137,82,20,ax,40)
+        bolts(S,147,85,18,7,7,axis_M=ax)
+        disc(part,STEEL,[(85,-250),(85,125)],ax,32)
+        if part == 'probeE':
+            # Annular receiver. Copper backing and independently insulated segments.
+            disc(part,GRAPHITE,[(111,120),(111,216),(88,259)],ax,40)
+            ring(part,COIL,90,119,148,56,ax,40)
+            for j in range(12):
+                ring(part,ALLOY,105,127,139,58,ax,4,(j*30+2,j*30+24))
+            ring(part,STEEL,54,90,251,18,ax,48)
+            bolts(part,73,269,12,4,5,axis_M=ax)
+            ring(part,LINE,37,54,258,7,ax,32)
+            disc(part,BLACK,[(37,259),(37,266)],ax,32)
+        else:
+            # Orthogonal line collector. The lamellae run parallel to the scan.
+            block(GRAPHITE,0,157,0,172,85,459,17,part,ax)
+            block(ALLOY,0,200,0,123,47,399,9,part,ax)
+            block(BLACK,0,224,0,98,10,373,2,part,ax)
+            for j in range(-3,4):
+                block(LINE if not j else COIL,j*13,233,0,5,9,360,1,part,ax)
+            for side in (-1,1):
+                block(BLACK,0,207,side*224,173,78,43,9,part,ax)
+                block(STEEL,0,247,side*226,86,9,32,3,part,ax)
+                for j in range(5):
+                    block(STEEL,side*88,159,(j-2)*85,14,38,22,3,part,ax)
+        # Paired cover plates around the linear guide and strain reliefs.
+        for side in (-1,1):
+            block(ALLOY,646,625,side*251,44,724,103,9,M=m)
+            block(BLACK,617,618,side*251,25,604,69,6,M=m)
+            for j in range(8):
+                block(STEEL,601,380+j*54,side*251,8,16,44,1,M=m)
+            block(SERVICE,599,874,side*251,9,75,8,M=m)
+        block(BLACK,648,467,0,58,286,344,8,M=m)
+        for j in range(11):
+            block(GRAPHITE,605,374+j*21,0,43,12,304,2,M=m)
+        for i in (-1,1):
+            block(GRAPHITE,782,622,363*i,270,814,66,8,M=m)
+            block(COIL,711,625,400*i,26,639,19,3,M=m)
+            pipe(BLACK,bezier((800,938,379*i),(518,981,596*i),(690,301,645*i),(742,241,221*i)),24,M=m)
+    # Long maintenance galleries crossing behind the coil, landings and overhead cranes.
+    for x,y,z,w,d in [(3670,6600,990,930,1200),(5350,7430,-1930,1410,1040),
+                      (5800,8220,2460,670,920),(7820,9170,-740,630,1700),(-6790,6700,2350,800,1240)]:
+        block(STONE,x,y/2,z,w,y,d,51,grid=440)
+        for s in (-1,1):
+            block(GRAPHITE,x-w/2,y/2,z+d*.39*s,116,y,173,12,grid=355)
+        for h in range(845,y,1430):
+            block(BLACK,x,h,z,w+80,174,d+76,18,grid=270)
+            block(ALLOY,x-w/2-55,h-64,z,39,21,d+77)
+            block(SERVICE,x-w/2-45,h+37,z,21,6,d*.47)
+    for y,z in [(2310,1630),(4380,1285),(5780,-920)]:
+        block(BLACK,4700,y,z,6710,192,352,10,grid=385)
+        link(GRAPHITE,(1480,y+151,z),(7870,y+151,z),46)
+        truss(S,(1600,y,z-207),(7960,y,z-207),168,19,17,12,GRAPHITE)
+        for i in range(5):
+            pipe(BLACK,bezier((2220,y-35,z+22*i),(2930,y-967+188*i,z),(5310,y-1750+262*i,z),(6800,y-55,z)),11)
+    # Return lines disappear into carrier blocks rather than ending in space.
+    block(STONE,4200,412,0,550,843,1600,54,grid=205)
+    block(GRAPHITE,793,95,-1250,229,186,401,17)
+    block(STONE,5308,201,-1760,370,426,768,27)
+    for y,z in [(2310,1630),(4380,1285),(5780,-920)]:
+        block(GRAPHITE,1660,y,z,345,422,516,35)
+        link(BLACK,(1660,y,z),(1660,y-354,120),225,214,bevel=25)
+        block(STEEL,1759,y+136,z,49,180,484,6)
+    block(BLACK,1660,5360,93,226,2710,166,13,grid=308)
+    link(GRAPHITE,(-562,6120,1690),(4220,6120,1690),548,418,bevel=26)
+    # Supporting towers and lateral transfer galleries at the left edge of frame.
+    for i in range(3):
+        x=5750+i*1510
+        block(STONE,x,3440,-3630,718,7680,1090,30,grid=520)
+        for j in range(4):
+            block(BLACK,x-376,1520+j*1740,-3630,144,566,1005,17,grid=350)
+            block(SERVICE,x-449,1741+j*1740,-3460,7,9,247)
+    # Thin hangers and a re-entrant foreground gantry at the edge of the passing shot.
+    for x,y,z in [(1610,5100,-2210),(-4770,6110,1620)]:
+        for i in range(5):
+            pipe(BLACK,[(x+i*52,0,z),(x+i*52,y,z)],9 if i else 24,seg=6)
+        block(GRAPHITE,x+112,y+40,z,451,139,470,14)
+        link(BLACK,(x+105,y+40,z),(x+105,y+40,4460),215,130)
+    # Suspended bus and narrow service risers in the foreground. Leave the glass path open.
+    block(BLACK,-100,3820,-2490,7490,228,226,26,grid=410)
+    truss(S,(-3630,3640,-2490),(3630,3640,-2490),152,25,22,12,GRAPHITE)
+    for x in (-3380,3210):
+        block(BLACK,x,121,-2490,227,245,217,19)
+        block(GRAPHITE,x,236,-2490,184,29,156,5)
+        for i in range(6):
+            block(GRAPHITE,x,41+i*27,-2604,143,14,17,3)
+        for side in (-1,1):
+            block(BLACK,x+side*105,120,-2620,24,217,36,4)
+            pipe(BLACK,[(x+side*77,179,-2490),(x+side*77,3690,-2490)],6)
+        block(BLACK,x,3810,-2490,324,442,328,25)
+        for j in range(3):
+            pipe(BLACK,[(x-43+43*j,229,-2490),(x-43+43*j,3660,-2490)],19 if not j else 8)
+        for y in (692,1913,3356):
+            block(BLACK,x,y,-2490,181,52,84,6)
+            block(ALLOY,x,y+12,-2537,85,4,16)
+    for j in range(3):
+        pipe(BLACK,bezier((-3370,3630,-2490),(320,2660+j*153,-2490),
+                          (1860,3180+j*229,-2490),(3110,3630,-2490)),12)
+    # The ceiling is a set of deep exterior fins, open to the cold shaft light.
+    for j in range(7):
+        block(STONE,-5860+j*1560,7360,800,492,963,13200,51,grid=750)
+        block(BLACK,-5860+j*1560,6874,811,372,104,13170,20,grid=840)
+    # Shielded service trench continuing under the east bank.
+    walkway(642,3580,270,-951,177)
+    for x in (704,1392,2460,3450):
+        block(STONE,x,129,-952,175,258,260,9)
+    for i in range(5):
+        pipe(BLACK,[(740,91,-1152-55*i),(4210,91,-1152-55*i),(5210,91,-1592-55*i)],26)
+
+def build_wall():
+    # Negative space in a massive retaining wall, expressed in local screen coordinates.
+    m=Matrix(((SCR_R.x,0,SCR_N.x,SCR_C.x),(0,1,0,SCR_C.y),
+              (SCR_R.z,0,SCR_N.z,SCR_C.z),(0,0,0,1)))
+    w,h=SCR_W/2,SCR_H/2
+    block(BLACK,0,0,-214,2*w+215,2*h+285,352,19,M=m,grid=300)
+    for s in (-1,1):
+        block(STONE,s*(w+2010),1750,-618,3930,6500,1080,48,M=m,grid=520)
+        block(BLACK,s*(w+154),70,-72,304,3050,295,20,M=m,grid=270)
+        block(ALLOY,s*(w+42),0,0,66,2*h+267,80,9,M=m,grid=214)
+        block(STEEL,s*(w+5),0,18,22,2*h+122,55,4,M=m)
+        for i in range(6):
+            block(GRAPHITE,s*(w+148),-980+i*393,72,162,352,108,13,M=m)
+            block(BLACK,s*(w+148),-930+i*393,129,96,185,17,2,M=m)
+            for j in range(5):
+                block(ALLOY,s*(w+148),-995+i*393+j*36,144,81,10,19,1,M=m)
+        plate(GRAPHITE,[(s*(w+222),-1460),(s*(w+997),-1460),(s*(w+677),603),
+                       (s*(w+699),4070),(s*(w+295),3950)],122,730,48,M=m,grid=330)
+        for i in range(4):
+            block(BLACK,s*(w+390+i*62),1490,489,31,4740,27,M=m)
+        for j in (0,1,2):
+            block(STONE,s*(w+1402+j*935),1490,63,430,5900,501,27,M=m,grid=430)
+        for y in (-880,516,1890):
+            walkway(w+306,w+3800,y,647,185,m @ Matrix.Diagonal((s,1,1,1)))
+        for i in range(3):
+            pipe(BLACK,[(s*(w+188),958,96+i*28),(s*(w+188),1276,96+i*28),
+                        (s*(w+556),1550,97+i*28),(s*(w+1490),1550,98+i*28)],19,M=m)
+    block(STONE,0,-1280,-270,2*w+50,474,693,27,M=m,grid=240)
+    block(STONE,0,3240,-418,2*w+130,4190,770,27,M=m,grid=420)
+    block(BLACK,0,h+210,31,2*w+500,296,624,18,M=m,grid=260)
+    block(GRAPHITE,0,h+328,341,2*w+518,139,186,17,M=m,grid=251)
+    for s in (-1,1):
+        block(GRAPHITE,0,s*(h+38),0,2*w+30,94,102,8,M=m,grid=229)
+        block(STEEL,0,s*(h+5),23,2*w,23,67,4,M=m)
+        for j in range(6):
+            block(SERVICE,s*(142+j*281),h+70,228,130,12,70,M=m)
+    for i in range(13):
+        x=(i-6)*254
+        block(BLACK,x,-1246,64,211,232,78,9,M=m)
+        block(GRAPHITE,x,-1246,106,164,201,39,6,M=m)
+        block(STEEL,x,-1246,130,34,158,10,1,M=m)
+        for y in (h+139,h+204):
+            block(ALLOY,x,y,352,224,37,28,5,M=m)
+    for y in (h+626,h+1252):
+        walkway(-w-188,w+188,y,313,117,m)
+        for i in range(13):
+            x=(i-6)*254
+            link(GRAPHITE,(x,y-14,332),(x,y-167,29),28,24,M=m)
+    for j in range(15):
+        block(GRAPHITE,(j-7)*248,2430,36,154,2100,270,17,M=m,grid=280)
+    walkway(-w-222,w+222,-h-67,216,153,m)
+    truss(S,(1560,1744,461),(1560,1744,3800),248,11,25,16,GRAPHITE)
+    walkway(0,3180,1881,0,197,T(1560,0,502) @ RY(-pi/2))
+    for i in range(4):
+        pipe(BLACK,bezier((1300+i*77,1630,520),(1450+i*81,248,1530),
+                          (1270+i*77,410,2650),(1230+i*77,1640,3526)),44 if not i else 23)
 
 # ---------------------------------------------------------------- to Blender
 def to_object(part, mats):
@@ -761,13 +789,13 @@ def preview(out, obs):
     sc = bpy.context.scene; sc.render.engine = 'BLENDER_WORKBENCH'
     sh = sc.display.shading; sh.light = 'STUDIO'; sh.color_type = 'MATERIAL'; sh.show_cavity = True; sh.cavity_type = 'BOTH'; sh.show_shadows = True
     sh.curvature_ridge_factor = 1.2; sh.curvature_valley_factor = 1.6; sc.display.shadow_focus = .6
-    cols = dict(graphite=(.07, .075, .08), alloy=(.42, .44, .45), steel=(.7, .72, .72), black=(.015, .015, .017), coil=(.45, .25, .12), line=(.4, 1, .75), glass=(.1, .2, .2), ceramic=(.8, .8, .76))
+    cols = dict(graphite=(.07, .075, .08), alloy=(.42, .44, .45), steel=(.7, .72, .72), black=(.015, .015, .017), coil=(.45, .25, .12), line=(.4, 1, .75), glass=(.1, .2, .2), ceramic=(.8, .8, .76), service=(1,.9,.7), oxide=(.7,.2,.05), stone=(.09,.1,.12))
     for m in bpy.data.materials: m.diffuse_color = (*cols[m.name], 1)
     sc.render.resolution_x, sc.render.resolution_y = 1600, 900; sc.world = bpy.data.worlds.new('w'); sc.world.color = (.01, .012, .013)
     cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); sc.collection.objects.link(cam); sc.camera = cam; cam.data.clip_start = 5; cam.data.clip_end = 40000
     S = lambda x, y, z: Vector((x, -z, y))
-    views = dict(wide=((-4700, 900, -4000), (-200, 2050, 700), 46), profile=((-600, 700, -6000), (300, 2250, 0), 46), dock=((-2900, 520, -1500), (-900, 900, 0), 40),
-                 stage=((-1500, 700, -1300), (0, 520, 0), 32), screen=((-2100, 1100, -900), (-300, 1180, 2350), 50), back=((3600, 1500, 3200), (0, 1600, 600), 46), top=((-1800, 2600, -1900), (0, 300, 0), 40))
+    views = dict(wide=((-3260, 380, -4800), (-280, 1970, 0), 54), profile=((-600, 700, -6000), (300, 2250, 0), 46), dock=((-2900, 520, -1500), (-900, 900, 0), 40),
+                 stage=((-614, 1190, -1370), (0, 595, 0), 39), screen=((-2700, 1100, -800), (-2220, 1460, 3300), 50), back=((2750, 1320, 1670), (1010, 1780, 0), 70), top=((-1800, 2600, -1900), (0, 300, 0), 40))
     for name, (eye, look, fov) in views.items():
         cam.location = S(*eye); d = S(*look) - S(*eye); cam.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler(); cam.data.angle_y = math.radians(fov); cam.data.sensor_fit = 'VERTICAL'
         sc.render.filepath = os.path.join(out, f'preview_{name}.png'); bpy.ops.render.render(write_still=True)
@@ -776,37 +804,37 @@ def main():
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     out = os.path.abspath(next((a for a in argv if not a.startswith('--')), 'public/models'))
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    build_base(); build_chamber(); top, hv = build_column(); build_arm(top, hv); build_stage(); build_screen()
+    build_bridge(); build_stage(); build_arm(); build_optics(); build_station(); build_wall()
     mats = [bpy.data.materials.new(n) for n in MATS]
     obs = {name: to_object(p, mats) for name, p in PARTS.items()}
     tris = {n: sum(len(f) - 2 for f in p.f) for n, p in PARTS.items()}
     log('built', {n: t for n, t in tris.items()}, 'total', sum(tris.values()), f'{time.time() - T0:.1f}s')
     log('heaviest', sorted(COUNT.items(), key=lambda kv: -kv[1])[:16])
-    log('top', round(top), 'hv', round(hv), 'collars', [(round(y), r) for y, r, _ in COLLARS])
     tones = {n: p.t for n, p in PARTS.items()}
     fixed = [obs[n] for n in ('static', 'glass')]
     family = [obs[n] for n in ('carriage', 'stage', 'cradle', 'latch', 'clip')]
     bake(fixed, [obs['static']], tones)
     bake(family, family, tones, floor=Y_DECK)          # as on the pier, under the open sky; the shader darkens it indoors
-    bake([obs['gate']], [obs['gate'], obs['static']], tones)
-    for n in ('wheelN', 'wheelS'): bake([obs[n]], [obs[n], obs['static']], tones)
+    for ob in obs.values():
+        if ob not in family and ob not in fixed: bake([ob], [ob], tones)
     log(f'baked {time.time() - T0:.1f}s')
     os.makedirs(out, exist_ok=True)
     for o in obs.values(): o.select_set(True)
     bpy.context.view_layer.objects.active = obs['static']
+    if '--blend' in argv:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, 'observer.blend'))
     path = os.path.join(out, 'observer.glb')
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_yup=True, export_apply=True, export_normals=True,
                               export_texcoords=False, export_materials='EXPORT', export_animations=False, export_skins=False, export_morph=False,
                               export_cameras=False, export_lights=False, export_draco_mesh_compression_enable=False,
                               export_vertex_color='ACTIVE', export_all_vertex_colors=False)
-    r3 = lambda v: [round(float(x), 3) for x in v]
+    r3 = lambda v: [round(float(x), 8) for x in v]
     meta = dict(
-        kinds=MATS, top=round(top, 1), hv=round(hv, 1),
+        kinds=MATS, top=5370.0,
         deck=Y_DECK, rail=Y_RAIL, stage=Y_STAGE, lift=LIFT, travel=TRAVEL,
         pivot=dict(y=PIV_Y, z=PIV_Z), slide=dict(size=SLIDE, off=SLIDE_OFF, up=SLIDE_UP),
-        chamber=dict(r=CH_R, wall=CH_W, top=CH_Y1, gate=GATE_A, window=WIN_A, gateRise=GATE_RISE, pole=624.0),
+        chamber=dict(gateTravel=GATE_TRAVEL, pole=POLE, stroke=STROKE, splay=SPLAY, rise=RISE, advance=ADVANCE, incline=INCLINE),
         wheel=dict(x=WHEEL[0], y=WHEEL[1], z=WHEEL[2]),
-        collars=[[round(y, 1), r] for y, r, _ in COLLARS], drives=[[round(y, 1), r] for y, r in DRIVES],
         screen=dict(c=r3(SCR_C), r=r3(SCR_R), u=r3(SCR_U), n=r3(SCR_N), w=SCR_W, h=SCR_H, glass=SCR_GLASS),
         tris=tris)
     with open(os.path.join(out, 'observer.json'), 'w') as f: json.dump(meta, f, indent=1)

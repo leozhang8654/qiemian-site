@@ -66,16 +66,22 @@ body.is-directing .chips{display:flex}
 .chapters button:hover span,.chapters button:focus-visible span,.chapters button[aria-current="true"] span{opacity:1;transform:none}
 .chapters button[aria-current="true"]::after{width:34px;background:var(--jade)}
 
-.hint{position:absolute;z-index:5;left:50%;bottom:calc(var(--pad) + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:10px;font:400 var(--t-xs)/1 var(--sans);letter-spacing:.5em;color:var(--mut);opacity:var(--title,1);pointer-events:none;padding-left:.5em}
-.hint__line{width:1px;height:34px;background:linear-gradient(var(--ink),transparent);animation:drop 2.4s var(--ease) infinite;transform-origin:top}
-@keyframes drop{0%{transform:scaleY(0)}45%{transform:scaleY(1)}100%{transform:scaleY(1);opacity:0}}
+/* 「向下滚动」：一句话，底下一道玉色的光顺着线往下走。开场出现 */
+.hint{position:absolute;z-index:5;left:50%;bottom:0;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:14px;font:500 var(--t-s)/1 var(--sans);letter-spacing:.5em;color:var(--ink);text-shadow:0 0 18px rgb(1 2 3 / .9);opacity:var(--title,1);pointer-events:none;transition:opacity var(--d) var(--ease)}
+.hint__text{padding-left:.5em}
+.hint__line{position:relative;width:1px;height:clamp(44px,8.4vh,84px);overflow:hidden;background:linear-gradient(rgb(143 230 198 / .1),rgb(143 230 198 / .42))}
+.hint__line::after{content:"";position:absolute;left:0;top:0;width:100%;height:46%;background:linear-gradient(transparent,var(--jade));animation:run-down 2.2s cubic-bezier(.5,0,.3,1) infinite}
+@keyframes run-down{0%{transform:translateY(-100%)}78%,100%{transform:translateY(220%)}}
+@keyframes run-up{0%{transform:translateY(220%)}78%,100%{transform:translateY(-100%)}}
 
 /* 切片的编号（位置由 main.js 每帧摆放） */
 .labels{position:absolute;inset:0;z-index:5;pointer-events:none}
-.labels button{position:absolute;left:0;top:0;min-width:44px;min-height:44px;margin:-44px 0 0 -22px;display:grid;place-items:end center;font:400 var(--t-xs)/1 var(--mono);letter-spacing:.14em;color:var(--mut);opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--d) var(--ease),color var(--d) var(--ease),visibility 0s var(--d)}
-.labels.is-on button{opacity:1;visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease),color var(--d) var(--ease)}
-.labels button.is-hot{color:var(--jade)}
-.labels.has-focus button:not(.is-hot){opacity:.8}
+.labels button{position:absolute;left:0;top:0;min-width:44px;min-height:44px;margin:-44px 0 0 -22px;display:grid;place-items:end center;font:400 var(--t-xs)/1 var(--mono);letter-spacing:.14em;color:color-mix(in srgb,var(--ink),var(--jade) calc(var(--glow,0)*100%));opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--d) var(--ease),color var(--d) var(--ease),visibility 0s var(--d)}
+.labels:not(.has-focus) button{font-size:var(--t-m);font-weight:400;text-shadow:0 0 4px var(--bg),0 0 10px var(--bg),0 0 18px var(--bg)}
+.labels.is-on button{opacity:calc(.72 + .28*var(--glow,0));visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease),color var(--d) var(--ease)}
+.labels button.is-hot{color:var(--jade);opacity:1}
+.labels button:hover{color:var(--jade)}
+.labels.has-focus button:not(.is-hot){opacity:.62}
 .labels.has-focus{display:flex;inset:11% 0 auto;justify-content:center}
 .labels.has-focus button{position:static;transform:none!important;margin:0;place-items:center;min-width:0;width:min(9vw,60px)}
 .labels button.is-hot{text-decoration:underline;text-underline-offset:7px}
@@ -84,12 +90,24 @@ body.is-directing .chips{display:flex}
 .slice-note.is-on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease)}
 .slice-note__no{font:900 clamp(4rem,2rem + 6vw,8rem)/1 var(--serif);letter-spacing:.02em}
 .slice-note__of{font:300 var(--t-l)/1 var(--mono);color:var(--mut);letter-spacing:.1em}
-.slice-note__nav{display:flex;flex-direction:column;align-items:flex-start;margin-top:.6rem}
-/* 主要的那个动作：前面一小段玉色的线 */
-.link--go{display:inline-flex;align-items:center;gap:.9em;opacity:1}
-.link--go::before{content:"";width:1.6rem;height:1px;background:var(--jade);transition:width var(--d) var(--ease)}
-.link--go:hover::before,.link--go:focus-visible::before{width:2.6rem}
-.link--go::after{left:calc(1.6rem + .9em + 2px)}
+.slice-note__nav{display:flex;flex-direction:column;align-items:stretch;margin-top:1.2rem}
+/* 选中以后能做的两件事，按滚动的方向上下排：往上放回去，往下送去看。箭头连成一条竖线，读得出是同一根轴 */
+.way{position:relative;display:grid;grid-template-columns:11px auto 1fr;align-items:center;column-gap:1.1em;min-height:52px;text-align:left;letter-spacing:.18em;color:var(--ink);transition:color var(--d) var(--ease)}
+.way__name{font:400 var(--t-m)/1 var(--sans);letter-spacing:.2em;opacity:.8;transition:opacity var(--d) var(--ease)}
+.way__how{font:400 var(--t-xs)/1 var(--sans);letter-spacing:.2em;color:var(--mut)}
+.way--down .way__name{font:600 var(--t-l)/1 var(--serif);letter-spacing:.14em;opacity:1}
+.way__arrow{position:relative;align-self:stretch;width:11px}
+.way__arrow::before{content:"";position:absolute;left:5px;top:0;bottom:0;width:1px;background:var(--line)}
+.way__arrow::after{content:"";position:absolute;left:1px;width:8px;height:8px;border:solid var(--mut);border-width:1px 0 0 1px;transition:transform var(--d) var(--ease),border-color var(--d) var(--ease)}
+.way--up .way__arrow::before{top:15px}
+.way--up .way__arrow::after{top:15px;transform:rotate(45deg)}
+.way--down .way__arrow::before{bottom:15px;background:linear-gradient(var(--line),var(--jade))}
+.way--down .way__arrow::after{bottom:15px;border-color:var(--jade);transform:rotate(225deg)}
+.way:hover,.way:focus-visible{color:var(--jade)}
+.way:hover .way__name,.way:focus-visible .way__name{opacity:1}
+.way--up:hover .way__arrow::after{transform:translateY(-4px) rotate(45deg);border-color:var(--jade)}
+.way--down:hover .way__arrow::after{transform:translateY(4px) rotate(225deg)}
+.way[hidden]{display:none}
 .link[disabled]{opacity:.38;cursor:default}
 .link[disabled]::after{display:none}
 
@@ -104,14 +122,21 @@ body.is-directing .chips{display:flex}
 body.is-observing .observer{opacity:1;visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease)}
 body.is-observing.is-arriving .observer,body.is-observing.is-arrived .observer{opacity:0;visibility:hidden;pointer-events:none}
 body.is-observing :is(.caption,.chapters,.end,.labels,.slice-note,.top__nav,.hint,.bar){opacity:0!important;visibility:hidden!important;pointer-events:none!important;transition:opacity var(--d) var(--ease),visibility 0s var(--d)}
+/* 选中以后「向下滚动」写在左边那根轴上，底下不再重复。只有点了「置于镜下」、替人滚完第一下停住时，才再提示一次 */
+body.is-observing.is-nudged:not(.is-arriving,.is-homing) .hint{opacity:1!important;visibility:visible!important}
+body.is-homing .observer{opacity:0;visibility:hidden;pointer-events:none}
 .top{transition:opacity var(--d) var(--ease)}
 body.is-arriving .top,body.is-arrived .top{opacity:0;pointer-events:none}
 body.is-arrived .top{visibility:hidden}
 
 .end{position:absolute;z-index:5;left:50%;bottom:calc(var(--pad) + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--d) var(--ease),visibility 0s var(--d)}
 .end.is-on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease)}
-.end__hint{font:400 var(--t-s)/1 var(--sans);letter-spacing:.42em;color:var(--mut);padding-left:.42em}
-.end__nav{display:flex;gap:clamp(18px,3vw,40px)}
+/* 目录页：先说「选」，上面一道光往上走，指着那一排切片 */
+.end__hint{display:flex;flex-direction:column;align-items:center;gap:14px;font:600 var(--t-l)/1 var(--serif);letter-spacing:.3em;color:var(--ink);padding-left:.3em;text-shadow:0 0 22px rgb(1 2 3 / .9);transition:color var(--d) var(--ease),letter-spacing .9s var(--ease)}
+.end__rise{position:relative;width:1px;margin-bottom:10px;height:clamp(30px,5.4vh,56px);overflow:hidden;background:linear-gradient(rgb(143 230 198 / .42),rgb(143 230 198 / .1))}
+.end__rise::after{content:"";position:absolute;left:0;top:0;width:100%;height:46%;background:linear-gradient(var(--jade),transparent);animation:run-up 2.2s cubic-bezier(.5,0,.3,1) infinite}
+.end.is-calling .end__hint{color:var(--jade)}
+.end__nav{display:flex;gap:clamp(18px,3vw,40px);margin-top:.5rem}
 
 .bar{position:absolute;z-index:6;left:0;right:0;bottom:0;height:2px;background:rgb(143 230 198 / .08)}
 .bar i{display:block;height:100%;width:100%;background:var(--jade);box-shadow:0 0 8px rgb(143 230 198 / .6);transform:scaleX(0);transform-origin:left}
@@ -165,10 +190,21 @@ html.reduce *,html.reduce *::before,html.reduce *::after{animation:none!importan
   .mark__en{display:none}
   .slice-note{top:auto;bottom:calc(var(--pad) + env(safe-area-inset-bottom));transform:none;display:flex;align-items:center;gap:22px}
   .slice-note__no{font-size:2.75rem}
+  .slice-note__nav{margin-top:0}
+  .way{min-height:44px;column-gap:.8em}
+  .way--up .way__arrow::before,.way--up .way__arrow::after{top:13px}
+  .way--down .way__arrow::before,.way--down .way__arrow::after{bottom:13px}
+  .way--down .way__name{font-size:1.125rem}
   .labels,.labels.has-focus{display:flex;inset:25% 0 auto;justify-content:center}
   .labels.has-focus{top:17%}
   .labels button,.labels.has-focus button{position:static;transform:none!important;margin:0;place-items:center;min-width:0;width:10.5vw}
-  .hint{display:none}
+  /* 竖排在右下角，让开左边的编号和按钮 */
+  .hint{left:auto;right:calc(var(--pad) + 4px);transform:none}
+  .hint__text{writing-mode:vertical-rl;padding:.5em 0 0}
+  .end__rise{display:none}
+  body.is-observing .hint{bottom:calc(var(--pad) + 3.6rem + env(safe-area-inset-bottom))}
+  body.is-observing .hint__line{height:30px}
+  .end__hint{align-items:flex-start;font-size:1.25rem;letter-spacing:.2em;padding-left:0}
   /* 停在切面上时，那一行字让位给「从头再看 / 索引」 */
   .end{left:var(--pad);transform:none;align-items:flex-start}
   .stage:has(.end.is-on) .caption,.stage:has(.slice-note.is-on) .caption{opacity:0}
@@ -176,7 +212,12 @@ html.reduce *,html.reduce *::before,html.reduce *::after{animation:none!importan
 @media (max-height:480px) and (orientation:landscape){
   .chapters{left:auto;right:12px;top:50%;bottom:auto;transform:translateY(-50%);flex-direction:column;align-items:flex-end}
   .chapters button{flex-direction:row;justify-content:flex-end;align-items:center;padding-top:0;min-width:42px}
-  .chapters button span,.end__hint,.hint{display:none}
+  .chapters button span,.end__rise{display:none}
+  .end__hint{font-size:var(--t-m)}
+  .end__nav{margin-top:0}
+  .hint{flex-direction:row;bottom:14px}
+  .hint__line{height:26px}
+  .way{min-height:40px}
   .labels{display:flex;inset:7% 0 auto;justify-content:center}
   .labels button{position:static;transform:none!important;margin:0;place-items:center;min-width:0;width:7vw}
   .end{left:50%;transform:translateX(-50%);bottom:4px}

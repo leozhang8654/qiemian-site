@@ -324,7 +324,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared, anat = n
     geo.setAttribute('position', fig.geo.attributes.position); geo.setAttribute('normal', fig.geo.attributes.normal); geo.setAttribute('aKind', fig.geo.attributes.aKind); geo.setAttribute('aAO', fig.geo.attributes.aAO);
     geo.setIndex(lists[i]); geo.boundingSphere = fig.geo.boundingSphere;
     const mat = new THREE.ShaderMaterial({ vertexShader: VIRT_VS, fragmentShader: VIRT_FS, side: THREE.DoubleSide, defines: { NB },
-      uniforms: { uClip: { value: new THREE.Vector2(cuts[i], cuts[i + 1]) }, uReveal: shared.uReveal, uTime: shared.uTime, uOp: i === 0 ? { value: 1 } : shared.uOp, uKey: shared.uKey, uHover: { value: 0 }, uDim: { value: 1 }, uCap: shared.uCap, uEdgeK: anatU.uEdgeK, ...paneU, ...giantU } });
+      uniforms: { uClip: { value: new THREE.Vector2(cuts[i], cuts[i + 1]) }, uReveal: shared.uReveal, uTime: shared.uTime, uOp: i === 0 ? { value: 1 } : shared.uOp, uKey: shared.uKey, uHover: { value: 0 }, uGlow: { value: 0 }, uDim: { value: 1 }, uCap: shared.uCap, uEdgeK: anatU.uEdgeK, ...paneU, ...giantU } });
     const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; g.add(mesh);
     const caps = [];
     // 镜头在人的左前方（+X 一侧），所以每片朝 +X 的那个切口是看得见的主面
@@ -358,7 +358,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared, anat = n
   const GLASS_VS = /* glsl */ `varying vec3 vW, vN, vL, vON;
     void main(){ vL = position; vON = normal; vec4 w = modelMatrix*vec4(position, 1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); gl_Position = projectionMatrix*viewMatrix*w; }`;
   const GLASS_FS = /* glsl */ `
-    uniform float uA, uV, uFlash, uH, uW, uEdgeK, uHotK, uReflK, uTintK, uDim; uniform vec3 uKey;   // uDim：它那一片的亮度（选中别的片时跟着压暗）
+    uniform float uA, uV, uFlash, uH, uW, uEdgeK, uHotK, uReflK, uTintK, uDim, uGlow; uniform vec3 uKey;   // uDim：它那一片的亮度（选中别的片时跟着压暗）
     varying vec3 vW, vN, vL, vON;
     ${GLSL_NOISE}
     void main(){
@@ -366,7 +366,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared, anat = n
       // 下落时底边是一道发烫的刀口，上面拖一点很淡、随速度变长的余光；落地那一下整条底边闪一下
       float hot = (uV*uV*(exp(-vL.y/.005) + .16*exp(-vL.y/(.015 + .035*uV))) + uFlash*exp(-vL.y/.03))*uHotK;
       if (abs(vON.x) < .5) {                      // 厚边：玻璃的边在夜里是一条发绿的亮线
-        gl_FragColor = vec4((vec3(.2,.5,.42)*.55*uEdgeK + jade*hot*2.2)*uA*uDim, min(1., .75*uEdgeK + hot*.2)*uA*uDim); return;
+        gl_FragColor = vec4((vec3(.2,.5,.42)*.55*uEdgeK + jade*hot*2.2)*uA*uDim*(1. + 2.1*uGlow), min(1., .75*uEdgeK + hot*.2)*uA*uDim); return;
       }
       vec3 V = normalize(cameraPosition - vW), N = normalize(vN);
       // 几百米高的板子不会绝对平：很缓的波，反光跟着起伏
@@ -383,7 +383,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared, anat = n
       float bev = 1. - smoothstep(.0014, .0014 + fw*1.5, e);
       vec3 col = env*F*1.2*uReflK + vec3(.01,.026,.022)*.12*uTintK + jade*bev*.3*uEdgeK + jade*hot*1.3;
       float a = clamp(.07*uTintK + F*.45*min(uReflK, 1.5) + bev*.35*uEdgeK + hot*.25, 0., .95);
-      gl_FragColor = vec4(col*uA*uDim, a*uA*uDim);
+      gl_FragColor = vec4((col*(1. + .5*uGlow) + vec3(.0018,.005,.0042)*uGlow)*uA*uDim, a*uA*uDim);
     }`;
   const glassU = { uEdgeK: { value: 1 }, uHotK: { value: 1 }, uReflK: { value: 1 }, uTintK: { value: 1 } };   // 所有玻璃共用（Direct：玻璃）
   // sheets：{ m 网格, plane 属于第几道（0…slices）, side 在自己那一片的哪一侧（−1 背着镜头，+1 朝着镜头） }
@@ -392,7 +392,7 @@ export function makeGiant(fig, renderer, { slices = 9, K = 480, shared, anat = n
     for (const [plane, side] of [[i, -1], [i + 1, 1]]) {
       const m = new THREE.Mesh(glassGeo, new THREE.ShaderMaterial({ vertexShader: GLASS_VS, fragmentShader: GLASS_FS, transparent: true, depthWrite: false,
         blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,   // 预乘：自己的光加上去，身后的东西压暗 a
-        uniforms: { uA: { value: 0 }, uV: { value: 0 }, uFlash: { value: 0 }, uH: { value: gH }, uW: { value: gW }, uKey: shared.uKey, uDim: s.mat.uniforms.uDim, ...glassU } }));
+        uniforms: { uA: { value: 0 }, uV: { value: 0 }, uFlash: { value: 0 }, uH: { value: gH }, uW: { value: gW }, uKey: shared.uKey, uDim: s.mat.uniforms.uDim, uGlow: s.mat.uniforms.uGlow, ...glassU } }));
       m.visible = false; m.renderOrder = 7; m.frustumCulled = false; s.group.add(m); sheets.push({ m, plane, side }); (s.panes ||= []).push(m);
     }
   });

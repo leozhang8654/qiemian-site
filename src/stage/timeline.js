@@ -29,6 +29,14 @@ export const lerp = (a, b, t) => a + (b - a) * t;
 export const sstep = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 // 在一段里走了多少（0…1），不做缓动
 export const within = (seg, t) => clamp01((t - seg[0]) / (seg[1] - seg[0]));
+// 跟着目标走的缓动：临界阻尼的弹簧。起步和停下都没有速度的突变，也不会冲过头；结果和刷新率无关。
+// [位置, 速度] = follow(位置, 速度, 目标, 落后目标几秒, 帧间隔, 最快速度)
+export function follow(x, v, goal, lag, dt, most = Infinity) {
+  if (!(dt > 0)) return [x, v];
+  const w = 2 / Math.max(0.01, lag), d = Math.max(-most * lag, Math.min(most * lag, x - goal)), e = Math.exp(-w * dt), k = (v + w * d) * dt;
+  const nx = x - d + (d + k) * e, nv = (v - w * k) * e;
+  return (goal - x) * (nx - goal) > 0 ? [goal, 0] : [nx, nv];
+}
 export const easeOut = (x) => 1 - Math.pow(1 - x, 3);
 
 // 切开这一段里，前 CUT 是玻璃一块接一块落下（figure.js 的 layout），之后才拉开

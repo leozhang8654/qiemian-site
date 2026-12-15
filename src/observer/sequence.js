@@ -6,13 +6,15 @@ export { clamp01 };
 const smooth = (x) => x * x * (3 - 2 * x);
 // 重的东西：起步慢，停得更慢（最后一段几乎是爬进去的）
 const heavy = (x) => { const s = smooth(x); return 1 - Math.pow(1 - s, 1.6); };
+// 放大：缓缓起步，然后匀速，一直到底
+const dive = (x, a = .25) => (x < a ? x * x / (2 * a) : x - a / 2) / (1 - a / 2);
 // 切片在路上：两头都很缓，中间匀速
 const glide = (x) => x * x * x * (x * (x * 6 - 15) + 10);
 
 // 刻度固定各机构的相对相位。滚动走到哪，进度就到哪（main.js），这里不按时间播放。
-export const TOTAL = 11.7;
+export const TOTAL = 12.7;
 // 不紧不慢地滚，大约这么久走完一遍。机位的快慢按它来量（tests/observer-camera.test.js）
-export const CRUISE_SECONDS = 14;
+export const CRUISE_SECONDS = 15.2;
 export const FIRST_PASS = .38;
 // 镜下和屏面共用行号。第一程从头到脚，返程连续反向。
 export const scanLine = (t) => t <= FIRST_PASS ? t / FIRST_PASS : (1 - t) / (1 - FIRST_PASS);
@@ -32,14 +34,15 @@ export const BEATS = {
   focus: [6.99, 7.7],     // 镜芯沿轴线下探
   collect: [7.2, 7.75],   // 两个方向的探测头先后抵达工作距离
   scan: [7.77, 9.97],
-  reorg: [9.8, 11.5],
-  enter: [9.97, 11.7],
+  zoom: [8.7, 12.45],     // 屏幕上的图像一路放大：整张截面 → 组织 → 细胞 → 一个核
+  lumen: [10.45, 11.3],   // 核打开，里面是下一页
+  enter: [9.97, 12.7],
 };
 export const beat = (name, o) => { const [a, b] = BEATS[name]; return clamp01((o * TOTAL - a) / (b - a)); };
 export const at = (name, k = 0) => (BEATS[name][0] + (BEATS[name][1] - BEATS[name][0]) * k) / TOTAL;
 
-// 页面还没载入时，进度停在这里等（停在显微结构上，不出载入动画）；页面一好就往下走
-export const HOLD_AT = at('reorg');
+// 页面还没载入时，进度停在这里等（停在细胞那一层，不出载入动画）；页面一好就往下走
+export const HOLD_AT = at('lumen');
 // 从页面返回时，镜头先从屏幕里退到这里，再回到切片
 export const LEAVE_TO = at('enter', .54);
 
@@ -63,7 +66,8 @@ export function pose(o) {
     south: smooth(clamp01(beat('collect', o) * 1.4 - .4)),
     scan: beat('scan', o),
     line: scanLine(beat('scan', o)),
-    reorg: smooth(beat('reorg', o)),
+    zoom: dive(beat('zoom', o)),
+    lumen: smooth(beat('lumen', o)),
     enter: smooth(beat('enter', o)),
     inside: heavy(beat('retract', o)),                                         // 切片进了样品舱几成
   };

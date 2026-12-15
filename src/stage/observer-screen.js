@@ -1,10 +1,12 @@
 // 显微镜的显示屏：屏幕上的东西先画进一张离屏贴图，再由屏幕这块板子显示出来。
 //   1 扫描：切片的截面（就是切口上那一张，anatomy.js 烘的）放大到看得见组织的倍数，先粗后细一行行扫出来；
-//   2 重组：图像缩回成下一页里那张标本图，图上亮的地方散成一群点，飞到下一页的字行上，排成页面的骨架；
-//   3 之后真实的页面（main.js 里的 iframe，用 matrix3d 贴在屏幕上）盖在骨架上面。
+//   2 放大：从那一张截面一路往里放大，组织、细胞、细胞里面，到一个细胞的核；
+//   3 核打开，里面是下一页：真正的网页（main.js 里的 iframe，用 matrix3d 贴在屏幕上）按同一条轮廓露出来，直到占满。
+//     洞的大小和位置在 observer/aperture.js 里算，两边共用；下一页是平面还是三维、什么颜色，这里都不关心。
 // 贴图里的颜色按「眼睛最后看到的样子」存；屏幕的着色器把色调映射反算掉，这样它和盖上来的真实页面明暗接得上。
 import * as THREE from 'three';
 import { FIRST_PASS, scanLine } from '../observer/sequence.js';
+import { CELLS, NUCLEUS, GLSL_OUTLINE, zoomRange, view } from '../observer/aperture.js';
 import { GLSL_NOISE } from './citymat.js';
 
 export const FOV_END = 30;        // 进屏的最后一刻，镜头的视野角
@@ -13,19 +15,20 @@ const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(pos
 
 const MICRO_FS = /* glsl */ `
   uniform sampler2D uSec, uMask;
-  uniform float uScan, uRow, uReorg, uTime, uAspect, uHas, uMarks;
-  uniform vec4 uZoom, uHero, uPage;
-  uniform float uCells, uData;
+  uniform float uScan, uRow, uTime, uAspect, uHas, uMarks, uMode, uCells, uData;
+  uniform float uSpan, uCore, uHole, uSeep, uRimK; uniform vec2 uFocus, uOff, uAt, uHalf; uniform vec3 uTint;
   varying vec2 vUv;
   ${GLSL_NOISE}
+  ${GLSL_OUTLINE}
 
-  // 聚焦后可分辨出相邻胞核的分界，坐标始终锚在原切面的纹理空间。
-  vec2 cells(vec2 p) {
+  // 细胞的分界，坐标始终锚在原切面上。焦点那里正好有一个细胞：放大到最后进的就是它
+  vec2 cells(vec2 p, vec2 home) {
     vec2 i = floor(p), f = fract(p);
-    float a = 9., b = 9.;
+    float a = length(p-home), b = 9.;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
       vec2 g = vec2(float(x), float(y));
       vec2 r = g + .12 + .76*vec2(h21(i+g), h21(i+g+73.)) - f;
+      if (length(p+r-home) < .82) continue;
       float d = length(r);
       if (d < a) { b = a; a = d; } else b = min(b,d);
     }
@@ -35,80 +38,84 @@ const MICRO_FS = /* glsl */ `
     float d = abs(fract(u+.5)-.5), aa = max(fwidth(u),.0001);
     return (1.-smoothstep(width-aa*.5,width+aa*.5,d))*(1.-smoothstep(.43,1.,aa));
   }
+  // 细胞里面的纤维网。放大多少倍，屏幕上看到的疏密都一样：旧的一层淡出去，更细的一层淡进来，所以永远有东西可以再往里看
+  vec2 web(vec2 rel) {
+    float n = log2(4.2/uSpan), i = floor(n), f = fract(n);
+    vec2 sum = vec2(0.);
+    for (int k = 0; k < 3; k++) {
+      float o = i + 1. - float(k), w = k == 0 ? f*.5 : k == 1 ? 1.-.5*f : .5*(1.-f);
+      vec2 q = rel*exp2(o) + vec2(17.3,9.1)*mod(o,7.);
+      float v = vn2(q + .8*vn2(q*.6+31.));
+      sum += w*vec2(v, pow(1.-abs(2.*v-1.),7.));
+    }
+    return sum;
+  }
   void main(){
-    float e = smoothstep(.275,.81,uReorg);
-    vec2 cell = uPage.zw-uPage.xy;
-    vec4 rc = mix(vec4(0.,0.,1.,1.),uPage.xyxy + uHero*cell.xyxy,e);
-    vec2 size = max(rc.zw-rc.xy,vec2(.0001)), p = (vUv-rc.xy)/size;
-    float asp = size.x*uAspect/size.y;
-    float dive = smoothstep(.39,.93,uScan)*(1.-e);
-    float span = exp(mix(log(max(1./asp,1.)),log(uZoom.z),dive));
-    vec2 uv = mix(vec2(.5),uZoom.xy,1.-pow(1.-dive,3.)) + (p-.5)*vec2(asp,1.)*span;
-    vec4 t = texture2D(uSec,uv);
-    vec2 mask = texture2D(uMask,uv).rg;
-    if (uZoom.w < 0.) {
-      // 选焦点时只取人体，排除椅子。亮度为零的组织也算有效像素。
-      gl_FragColor=vec4(mask.r,mask.r*(.12+dot(t.rgb,vec3(.79,1.,.42))),0.,1.);
+    vec2 p = vUv, P = (p-.5)*vec2(uAspect,1.);
+    if (uMode > .5) {   // 1：整张画小了读回去找焦点（只取人体，排除椅子；亮度为零的组织也算有效像素）。2：原片
+      vec4 t = texture2D(uSec,p); vec2 m = texture2D(uMask,p).rg;
+      gl_FragColor = uMode < 1.5 ? vec4(m.r,m.r*(.12+dot(t.rgb,vec3(.79,1.,.42))),0.,1.)
+        : vec4(mix(vec3(.02,.05,.05)+.25*m.g,t.rgb*1.5+vec3(.004,.008,.007),uHas)*max(m.r,m.g),1.);
       return;
     }
+    vec2 rel = P*uSpan + uOff, uv = uFocus + rel;
+    vec4 t = texture2D(uSec,uv);
+    vec2 mask = texture2D(uMask,uv).rg;
     float ins = max(mask.r,mask.g);
-    if (any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.)))) ins=0.;
+    if (any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.)))) ins = 0.;
     vec2 stepUV = 1./vec2(textureSize(uSec,0));
     float hx = texture2D(uSec,uv+vec2(stepUV.x,0.)).a-texture2D(uSec,uv-vec2(stepUV.x,0.)).a;
     float hy = texture2D(uSec,uv+vec2(0.,stepUV.y)).a-texture2D(uSec,uv-vec2(0.,stepUV.y)).a;
     float relief = clamp(.46+(hx*.8+hy)*2.75,0.,1.);
     float tissue = dot(t.rgb,vec3(.27,.58,.15));
     float luma = clamp(pow(tissue*2.7,.79)*(.45+.76*relief),0.,.93);
-    float fine = smoothstep(.38,.89,dive)*uHas*uCells;
-    vec2 f = uv*346.;
-    vec2 c = cells(f + .34*vec2(vn2(f*.91),vn2(f*.71+42.)));
+    // 四层，前后叠着过渡：截面 → 组织里的细胞 → 层析等值线和采样点 → 细胞里面
+    float fine = (1.-smoothstep(.05,.21,uSpan))*uHas*uCells;
+    float data = (1.-smoothstep(.034,.07,uSpan))*smoothstep(.006,.022,uSpan)*uData;
+    float deep = 1.-smoothstep(.0045,.026,uSpan);
+    vec2 home = uFocus*CELLS, f = home + rel*CELLS;
+    vec2 warp = vec2(vn2(f*.91),vn2(f*.71+42.)) - vec2(vn2(home*.91),vn2(home*.71+42.));
+    vec2 c = cells(f + .34*warp, home);
     float wall = 1.-smoothstep(.018,.102,c.y);
-    float core = 1.-smoothstep(.042,.15,c.x);
+    float body = 1.-smoothstep(.042,.15,c.x);
     float ridges = pulse(17.*t.a+vn2(uv*125.)*.85,.052);
     float g = mix(.22+.13*mask.g,luma,uHas);
-    g = mix(g,g*(.72+.31*c.x)+wall*.23+core*.28+ .13*ridges,fine);
+    g = mix(g,g*(.72+.31*c.x)+wall*.23+body*.28*(1.-deep)+.13*ridges,fine);
+    vec2 net = web(rel);
+    float px = uSpan*CELLS/960.;   // 一个像素是几个细胞宽
+    float skin = exp(-c.y/max(.016,px*2.)) + .55*exp(-abs(c.y-.07)/max(.008,px*1.6));
+    float inner = .085 + .12*net.x + .2*net.y + .36*skin + .1*exp(-abs(c.x-NUCLEUS*1.02)/max(.012,px*2.));
+    g = mix(g,mix(g*.34,inner,.86),deep*max(uCells,.35));
     vec3 micro = mix(vec3(.014,.044,.046),vec3(.87,.956,.912),g);
-    // 同一场的连续密度 → 层析等值线 → 有向采样阵列。暗部保留层间的空隙。
-    float lattice = smoothstep(.8,.936,uScan);
     vec2 q = f*3.6;
-    float iso = pulse((g*.6 + t.a*.64)*9.,.068);
-    float row = pulse(q.y + (g-.4)*2.,.068);
-    float node = pulse(q.x,.17)*pulse(q.y,.16);
-    vec3 data = vec3(.52,.835,.785)*((row*.43 + node*.88)*(.12+g) + .47*iso + .09*g);
-    vec3 image = mix(micro,data*uData,lattice)*ins;
-    float trace = uScan < FIRST_PASS ? uRow : 1.;
-    float scanY = 1.-uRow;
-    float signal = smoothstep(-.02,.0,p.y+trace-1.);
-    image *= signal*(.59+.41*smoothstep(.36,.68,uScan));
-    image += vec3(.49,.86,.81)*exp(-abs(p.y-scanY)*260.)*.56*(1.-smoothstep(.52,.79,uScan));
-    image += (h21(gl_FragCoord.xy+fract(uTime)*73.)-.5)*.025*signal;
-    image *= 1. - smoothstep(.20,.48,uReorg);
-    // 还原页面自己使用的原片，采样倍率和取景框一同落到 data-specimen。
-    vec3 plain = mix(micro,t.rgb*1.5 + vec3(.004,.008,.007),uHas)*ins;
-    vec3 col = mix(image,plain,smoothstep(.46,.95,e));
-    vec2 d = min(p,1.-p)*size*vec2(uAspect,1.);
+    float iso = pulse((g*.6+t.a*.64)*9.,.068), row = pulse(q.y+(g-.4)*2.,.068), node = pulse(q.x,.17)*pulse(q.y,.16);
+    vec3 grid = vec3(.52,.835,.785)*((row*.43+node*.88)*(.12+g)+.47*iso+.09*g);
+    vec3 col = mix(micro,max(grid,micro*.42),clamp(data,0.,1.))*ins;
+    // 逐行扫出来
+    float signal = smoothstep(-.02,.0,p.y+(uScan < FIRST_PASS ? uRow : 1.)-1.);
+    col *= signal*(.59+.41*smoothstep(.36,.68,uScan));
+    col += vec3(.49,.86,.81)*exp(-abs(p.y-1.+uRow)*260.)*.56*(1.-smoothstep(.52,.79,uScan));
+    // 角标和比例尺：放大起来以后退下
+    vec2 d = min(p,1.-p)*vec2(uAspect,1.);
     float corner = step(d.x,.055)*step(d.y,.055)*(step(abs(d.x-.03),.0013)+step(abs(d.y-.03),.0013));
-    float lengthBar = min(.16,.035/(span*asp));
-    float bar = step(abs(p.y-.08),.0019)*step(.07,p.x)*step(p.x,.07+lengthBar);
-    bar += step(abs(p.y-.08),.008)*(step(abs(p.x-.07),.001)+step(abs(p.x-.07-lengthBar),.001));
-    col += vec3(.55,.9,.78)*min(1.,corner+bar)*uMarks*smoothstep(.33,.42,uScan)*(1.-smoothstep(0.,.36,uReorg))*.69;
-    if (min(d.x,d.y)<0.) col=vec3(0.);
+    float bar = step(abs(p.y-.08),.0019)*step(.07,p.x)*step(p.x,.17);
+    bar += step(abs(p.y-.08),.008)*(step(abs(p.x-.07),.001)+step(abs(p.x-.17),.001));
+    col += vec3(.55,.9,.78)*min(1.,corner+bar)*uMarks*smoothstep(.33,.42,uScan)*smoothstep(.01,.06,uSpan)*.69;
+    // 核：下一页的颜色先从里面透出来，然后它打开。洞里填的是下一页的底色，真正的网页（iframe）按同一条轮廓盖在上面
+    vec2 n = P-uAt; float r = length(n)/outline(atan(n.y,n.x)+(dot(n,n) > 0. ? 0. : 1.)), aa = max(fwidth(r),.0005);
+    float seen = smoothstep(.003,.012,uCore), inCore = 1.-smoothstep(uCore-aa,uCore+aa,r);
+    vec3 light = mix(vec3(.7,.86,.8),uTint/max(max(uTint.r,uTint.g),max(uTint.b,.04)),.45*smoothstep(.05,.3,max(uTint.r,max(uTint.g,uTint.b))));
+    col = mix(col,mix(col*.4+light*.05*net.y,uTint,uSeep*.6*(1.-smoothstep(0.,1.1,r/max(uCore,.0001)))),inCore*seen);
+    float edge = uHole > .0005 ? uHole : uCore, far = max(r-edge,0.);
+    float rim = exp(-far/(.0022+.009*edge))*.62 + exp(-far/(.008+.15*edge))*.11;   // 一道薄边，加一点点散开的光：克制，不要霓虹
+    col += light*rim*step(edge-aa,r)*seen*(.35+.65*uSeep)*uRimK;
+    col += (h21(gl_FragCoord.xy+fract(uTime)*73.)-.5)*.025*signal;
+    // 网页盖住的地方反正看不见，压暗：不然白底、艳色的页面会从底下透过泛光，把洞口糊成一团
+    vec3 fill = uTint*(all(lessThan(abs(P),uHalf-.004)) ? .22 : .8);
+    col = mix(col,fill,(1.-smoothstep(uHole-aa,uHole+aa,r))*step(.0005,uHole));
     gl_FragColor = vec4(col,1.);
   }
 `;
-
-const DOT_VS = /* glsl */ `
-  attribute vec2 aA, aB; attribute float aS; uniform vec4 uPage; uniform float uReorg, uSize, uInk; varying float vA;
-  void main(){
-    float t = smoothstep(.07,.648,uReorg - .097*aA.x - .038*aS);
-    // 先向字行的基线收拢，再沿基线进入笔画。按源图横行顺序取样，保持相邻关系。
-    vec2 p = mix(aA,mix(uPage.xy,uPage.zw,aB),vec2(t*t,t*(2.-t)));
-    p.y += .022*sin(aA.x*7.+aA.y*13.)*sin(t*3.14159);
-    float travel = 4.*t*(1.-t);
-    vA = smoothstep(0.,.185,uReorg)*(.44+.38*t+.30*travel);
-    gl_Position = vec4(p*2. - 1., 0., 1.); gl_PointSize = uSize*uInk*(1.09+.40*travel);
-  }`;
-const DOT_FS = /* glsl */ `varying float vA; void main(){ vec2 d = gl_PointCoord - .5; float a = (1.-smoothstep(.12, .5, length(d)))*vA; gl_FragColor = vec4(vec3(.71,.796,.779)*a, a); }`;
 
 const PANEL_VS = 'varying vec2 vUv; varying vec3 vW, vN; void main(){ vUv = uv; vec4 w = modelMatrix*vec4(position, 1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); gl_Position = projectionMatrix*viewMatrix*w; }';
 const PANEL_FS = /* glsl */ `
@@ -134,25 +141,17 @@ const PANEL_FS = /* glsl */ `
 export function makeScreen(renderer, { meta, sky, key, low = false, fade = { value: 1 } }) {
   const S = meta.screen, C = new THREE.Vector3(...S.c), R = new THREE.Vector3(...S.r), Uv = new THREE.Vector3(...S.u), N = new THREE.Vector3(...S.n);
   const panelAspect = (S.w-16) / (S.h-16);
-  const H = low ? 576 : 960, COUNT = low ? 14000 : 36000;
+  const H = low ? 576 : 1080;
   const rt = new THREE.WebGLRenderTarget(Math.round(H * panelAspect), H, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   const blank = new THREE.DataTexture(new Uint8Array([20, 40, 36, 128]), 1, 1); blank.needsUpdate = true;
   const white = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1); white.needsUpdate = true;
-  const mU = { uSec: { value: blank }, uMask: { value: white }, uScan: { value: 0 }, uRow: { value: 0 }, uReorg: { value: 0 }, uTime: { value: 0 }, uAspect: { value: panelAspect }, uHas: { value: 0 }, uMarks: { value: 1 },
-    uCells: { value: 1 }, uData: { value: 1 },
-    uPage: { value: new THREE.Vector4(0, 0, 1, 1) }, uZoom: { value: new THREE.Vector4(.5, .5, .2, 0) }, uHero: { value: new THREE.Vector4(.56, .2, .92, .84) } };
+  const mU = { uSec: { value: blank }, uMask: { value: white }, uScan: { value: 0 }, uRow: { value: 0 }, uTime: { value: 0 }, uAspect: { value: panelAspect }, uHas: { value: 0 }, uMarks: { value: 1 },
+    uMode: { value: 0 }, uCells: { value: 1 }, uData: { value: 1 }, uRimK: { value: 1 },
+    uSpan: { value: 1 }, uCore: { value: 0 }, uHole: { value: 0 }, uSeep: { value: 0 }, uFocus: { value: new THREE.Vector2(.5, .5) }, uOff: { value: new THREE.Vector2() }, uAt: { value: new THREE.Vector2() }, uHalf: { value: new THREE.Vector2(.5, .5) },
+    uTint: { value: new THREE.Vector3(.004, .008, .012) } };
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), scene = new THREE.Scene();
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ vertexShader: QUAD_VS, fragmentShader: MICRO_FS, defines: { FIRST_PASS }, uniforms: mU, depthTest: false, depthWrite: false }));
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ vertexShader: QUAD_VS, fragmentShader: MICRO_FS, defines: { FIRST_PASS, CELLS: CELLS.toFixed(1), NUCLEUS }, uniforms: mU, depthTest: false, depthWrite: false }));
   quad.frustumCulled = false; scene.add(quad);
-  // 点
-  const A = new Float32Array(COUNT * 2), B = new Float32Array(COUNT * 2), Sd = new Float32Array(COUNT), dotGeo = new THREE.BufferGeometry();
-  for (let i = 0; i < COUNT; i++) Sd[i] = (i * .61803398875) % 1;
-  dotGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(COUNT * 3), 3));
-  dotGeo.setAttribute('aA', new THREE.BufferAttribute(A, 2)); dotGeo.setAttribute('aB', new THREE.BufferAttribute(B, 2)); dotGeo.setAttribute('aS', new THREE.BufferAttribute(Sd, 1));
-  const dU = { uPage: mU.uPage, uReorg: mU.uReorg, uSize: { value: 2 }, uInk: { value: 1 } };
-  const dots = new THREE.Points(dotGeo, new THREE.ShaderMaterial({ vertexShader: DOT_VS, fragmentShader: DOT_FS, uniforms: dU, transparent: true, depthTest: false, depthWrite: false,
-    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
-  dots.frustumCulled = false; dots.renderOrder = 2; scene.add(dots);
 
   // 屏幕这块板：整块玻璃是 S.w × S.h；页面按窗口的宽高比放在正中
   const pU = { uTex: { value: rt.texture }, uOn: { value: 0 }, uBright: { value: 1 }, uExpo: { value: 1 }, uTime: mU.uTime, uStandby: { value: 1 }, uGlass: { value: 1 }, uFade: fade,
@@ -160,55 +159,14 @@ export function makeScreen(renderer, { meta, sky, key, low = false, fade = { val
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(S.w - 16, S.h - 16), new THREE.ShaderMaterial({ vertexShader: PANEL_VS, fragmentShader: PANEL_FS, uniforms: pU }));
   mesh.matrixAutoUpdate = false; mesh.matrix.makeBasis(R, Uv, N).setPosition(C.clone().addScaledVector(N, S.glass - 1)); mesh.frustumCulled = false;
 
-  let pw = S.w, ph = S.h, layout = null, lum = null;
-  let zoom = 1, innerFace = false;
+  let pw = S.w, ph = S.h, depth = .62, zoom = 1, innerFace = false, range = [1, .001];
+  const page = { a: panelAspect, k: 1 }, focus = [.5, .5]; let hole = null;
   const LW = 192, LH = 108, lowRT = new THREE.WebGLRenderTarget(LW, LH, { depthBuffer: false }), px = new Uint8Array(LW * LH * 4);
   function draw(target) { mU.uRow.value = scanLine(mU.uScan.value); const prev = renderer.getRenderTarget(); renderer.setRenderTarget(target); renderer.render(scene, cam); renderer.setRenderTarget(prev); }
-  // 页面的骨架：main.js 量出来的字行和标本图的位置（都是 0…1，y 从上往下）。没有的话用一份通用的
-  const GENERIC = { hero: { x: .56, y: .16, w: .36, h: .64 }, rects: [{ x: .08, y: .2, w: .2, h: .16 }, { x: .08, y: .42, w: .34, h: .05 }, ...Array.from({ length: 7 }, (_, i) => ({ x: .08, y: .54 + i * .04, w: i % 3 === 2 ? .22 : .36, h: .018 }))] };
-  function scatter() {
-    const L = layout || GENERIC, rects = L.rects.filter((r) => r.w > 0 && r.h > 0 && r.y < 1 && r.y + r.h > 0);
-    const hero = L.hero || GENERIC.hero;
-    mU.uHero.value.set(hero.x, 1 - hero.y - hero.h, hero.x + hero.w, 1 - hero.y);
-    // 两端分别按从下到上的累计亮度取样。相邻组织被编进同一行，避免满屏无序飞点。
-    let seed = 0x9e37;
-    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-    const ink = L.ink;
-    let total = 0;
-    const cum = rects.map((r) => (total += Math.pow(r.w * r.h, .62)));
-    let sum = 0;
-    const cdf = new Float32Array(LW * LH);
-    for (let i = 0; i < cdf.length; i++) {
-      const v = lum ? lum[i * 4 + 1] / 255 : 1;
-      cdf[i] = (sum += v*v+.00014);
-    }
-    let j = 0;
-    for (let i = 0; i < COUNT; i++) {
-      const u = (i + random()) / COUNT;
-      while (j < cdf.length-1 && cdf[j] < u*sum) j++;
-      A[2*i] = ((j % LW) + random()) / LW;
-      A[2*i+1] = (Math.floor(j / LW) + random()) / LH;
-      if (ink?.length) {
-        const a = 2 * Math.floor(u * ink.length / 2);
-        B[2*i] = ink[a]; B[2*i+1] = ink[a+1];
-      } else if (rects.length) {
-        let k = 0;
-        while (cum[k] < u * total) k++;
-        const r = rects[k];
-        B[2*i] = r.x + random() * r.w;
-        B[2*i+1] = 1 - (r.y + (.18 + .64 * random()) * r.h);
-      } else {
-        B[2*i] = A[2*i]; B[2*i+1] = A[2*i+1];
-      }
-    }
-    dotGeo.attributes.aA.needsUpdate = dotGeo.attributes.aB.needsUpdate = true;
-  }
   // 在截面上找一块值得放大的地方：全在人体里面、明暗变化最多的那一窗
   function findZoom() {
-    const s = [mU.uScan.value, mU.uReorg.value, mU.uMarks.value];
-    mU.uZoom.value.set(.5, .5, 1, -1); mU.uScan.value = 1; mU.uReorg.value = 0; mU.uMarks.value = 0; dots.visible = false;
-    // 先把整张截面画小了读回来（不放大：窗高 1）
-    const a0 = mU.uAspect.value; mU.uAspect.value = 1; draw(lowRT); renderer.readRenderTargetPixels(lowRT, 0, 0, LW, LH, px); mU.uAspect.value = a0;
+    // 先把整张截面画小了读回来
+    mU.uMode.value = 1; draw(lowRT); renderer.readRenderTargetPixels(lowRT, 0, 0, LW, LH, px); mU.uMode.value = 0;
     const g = (x, y) => px[(Math.min(LH - 1, Math.max(0, y)) * LW + Math.min(LW - 1, Math.max(0, x))) * 4 + 1];
     const hz = .088 / zoom, wx = Math.max(3, Math.round(hz * panelAspect * LW / 2)), wy = Math.round(hz * LH / 2);
     const candidates = [];
@@ -226,42 +184,39 @@ export function makeScreen(renderer, { meta, sky, key, low = false, fade = { val
       const sparse = THREE.MathUtils.smoothstep(dark / n, .2, .63);
       const x = THREE.MathUtils.lerp(cx, weightedX / s1, sparse);
       const y = THREE.MathUtils.lerp(cy, weightedY / s1, sparse);
-      candidates.push({ score, cx: x, cy: y, span: hz * (1 - .52 * sparse) });
+      candidates.push({ score, cx: x, cy: y });
     }
-    [mU.uScan.value, mU.uReorg.value, mU.uMarks.value] = s; dots.visible = true;
     candidates.sort((a, b) => b.score - a.score);
     const peak = candidates[0];
     // 共用的切面从内侧观察时选另一块有组织的视野，仍使用同一张真实截面。
     const other = innerFace && candidates.find(({cx, cy}) =>
       Math.abs(cx - peak.cx) > wx * 2 || Math.abs(cy - peak.cy) > wy * 2);
-    const focus = other || peak;
-    if (focus) mU.uZoom.value.set(focus.cx / LW, focus.cy / LH, focus.span, 0);
-    else mU.uZoom.value.set(.5, .5, .87, 0);
-  }
-  function sample() {   // 放大以后的图读回来，给点的起点用
-    const s = [mU.uScan.value, mU.uReorg.value, mU.uMarks.value]; mU.uScan.value = 1; mU.uReorg.value = 0; mU.uMarks.value = 0; dots.visible = false;
-    draw(lowRT); renderer.readRenderTargetPixels(lowRT, 0, 0, LW, LH, px); lum = px;
-    [mU.uScan.value, mU.uReorg.value, mU.uMarks.value] = s; dots.visible = true;
+    const best = other || peak;
+    // 一直放大到底，焦点非得落在人体里面不可：偏到缝里或边外，就挪到最近的一块组织上
+    if (best) {
+      let near = Infinity, fx = best.cx, fy = best.cy;
+      for (let y = 2; y < LH - 2; y++) for (let x = 2; x < LW - 2; x++) {
+        const d = (x + .5 - best.cx) ** 2 + (y + .5 - best.cy) ** 2;
+        if (d < near && [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]].every(([i, k]) => px[((y + k) * LW + x + i) * 4] > 200 && g(x + i, y + k) > 14)) { near = d; fx = x + .5; fy = y + .5; }
+      }
+      best.cx = fx; best.cy = fy;
+    }
+    focus[0] = best ? best.cx / LW : .5; focus[1] = best ? best.cy / LH : .5; mU.uFocus.value.set(focus[0], focus[1]);
   }
 
   return {
     mesh, uniforms: pU, micro: mU, rt, N, C,
     retune(t) {
-      const nextZoom = THREE.MathUtils.clamp(t.screenZoom, .5, 2);
-      const changed = zoom !== nextZoom || mU.uCells.value !== t.screenCells || mU.uData.value !== t.screenData;
-      zoom = nextZoom;
-      mU.uCells.value = t.screenCells; mU.uData.value = t.screenData; dU.uInk.value = t.screenInk;
-      // 显微倍率改变时重选焦点，重新采样粒子的源位置。保留已经量好的页面。
-      if (changed && lum) { findZoom(); sample(); scatter(); }
+      const nextZoom = THREE.MathUtils.clamp(t.screenZoom, .5, 2), changed = zoom !== nextZoom;
+      zoom = nextZoom; depth = THREE.MathUtils.clamp(t.screenDepth, .3, 1);
+      mU.uCells.value = t.screenCells; mU.uData.value = t.screenData; mU.uRimK.value = t.screenRim;
+      if (changed && mU.uHas.value) findZoom();   // 取样的窗变大变小：重选焦点
     },
     // 窗口的宽高比变了：页面在屏幕上占的那一块跟着变（宽屏占满宽，窄屏占满高）
     setAspect(a) {
       const W = S.w - 2 * MARGIN, Hh = S.h - 2 * MARGIN;
       if (a >= W / Hh) { pw = W; ph = W / a; } else { ph = Hh; pw = Hh * a; }
-      const gw = S.w - 16, gh = S.h - 16;
-      mU.uPage.value.set(.5 - pw / gw / 2, .5 - ph / gh / 2, .5 + pw / gw / 2, .5 + ph / gh / 2);
-      // 按物理玻璃的比例采集，横竖屏使用同一视场；仅粒子终点和网页窗口跟随视口。
-      dU.uSize.value = Math.max(1.18, H / 374) * Math.min(1, Math.sqrt(a/panelAspect));
+      page.a = a; page.k = ph / (S.h - 16); range = zoomRange(panelAspect, page);
     },
     get page() { return { w: pw, h: ph }; },
     // 进屏最后一刻镜头的位置：正对页面，页面恰好占满窗口
@@ -269,19 +224,26 @@ export function makeScreen(renderer, { meta, sky, key, low = false, fade = { val
     // 页面四个角（左上、右上、右下、左下），显微镜的局部坐标
     corners() { const o = C.clone().addScaledVector(N, S.glass - 1); return [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([sx, sy]) => o.clone().addScaledVector(R, sx * pw / 2).addScaledVector(Uv, sy * ph / 2)); },
     // 换一片：这一片的截面和掩膜
-    setSection(sec, mask, reverse = false) { innerFace = reverse; layout = null; mU.uSec.value = sec || blank; mU.uMask.value = mask || white; mU.uHas.value = sec ? 1 : 0; findZoom(); sample(); scatter(); },
-    setLayout(l) { layout = l; scatter(); },
+    setSection(sec, mask, reverse = false) { innerFace = reverse; mU.uSec.value = sec || blank; mU.uMask.value = mask || white; mU.uHas.value = sec ? 1 : 0; findZoom(); },
+    // 下一页的底色（0…1 的红绿蓝，眼睛看到的样子）：先从核里透出来，真正的网页盖上来之前也由它填着
+    setTint([r, g, b]) { mU.uTint.value.set(r, g, b); },
+    // 这一刻洞在哪、多大、后面那一页多大（aperture.js 的 view）；page 是那一页在屏幕上占的比例
+    get hole() { return hole && { ...hole, page }; },
     // 这一片的截面，画成一张普通的图（给下一页里的标本图）
     image(size = 768) {
-      const t = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false }), s = [mU.uScan.value, mU.uReorg.value, mU.uMarks.value, mU.uAspect.value], hero = mU.uHero.value.clone(), page = mU.uPage.value.clone();
-      mU.uScan.value = 1; mU.uReorg.value = 1; mU.uMarks.value = 0; mU.uAspect.value = 1; mU.uHero.value.set(0, 0, 1, 1); mU.uPage.value.set(0, 0, 1, 1); dots.visible = false;
-      draw(t); const buf = new Uint8Array(size * size * 4); renderer.readRenderTargetPixels(t, 0, 0, size, size, buf); t.dispose();
-      [mU.uScan.value, mU.uReorg.value, mU.uMarks.value, mU.uAspect.value] = s; mU.uHero.value.copy(hero); mU.uPage.value.copy(page); dots.visible = true;
+      const t = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false });
+      mU.uMode.value = 2; draw(t); mU.uMode.value = 0;
+      const buf = new Uint8Array(size * size * 4); renderer.readRenderTargetPixels(t, 0, 0, size, size, buf); t.dispose();
       const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'), img = g.createImageData(size, size);
       for (let y = 0; y < size; y++) img.data.set(buf.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);   // 上下颠倒过来
       g.putImageData(img, 0, 0); return c;
     },
-    set(p, time, expo) { mU.uScan.value = p.scan; mU.uReorg.value = p.reorg; mU.uTime.value = time; dots.visible = p.reorg > 0; pU.uOn.value = Math.min(1, p.scan * 14); pU.uExpo.value = expo; },
+    set(p, time, expo) {
+      mU.uScan.value = p.scan; mU.uTime.value = time; pU.uOn.value = Math.min(1, p.scan * 14); pU.uExpo.value = expo;
+      hole = view(p, { range, focus, page, depth });
+      mU.uSpan.value = hole.span; mU.uCore.value = hole.core; mU.uHole.value = hole.hole; mU.uOff.value.set(...hole.off); mU.uAt.value.set(...hole.at); mU.uHalf.value.set(page.a * page.k * hole.scale / 2, page.k * hole.scale / 2);
+      mU.uSeep.value = THREE.MathUtils.smoothstep(p.zoom, .22, .5);
+    },
     render() { if (pU.uOn.value > 0) draw(rt); },
     dispose() { rt.dispose(); lowRT.dispose(); },
   };

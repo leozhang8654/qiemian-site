@@ -42,7 +42,7 @@
 
         <nav class="chapters" id="chapters" aria-label="章节"></nav>
 
-        <p class="hint" id="hint" aria-hidden="true"><span class="hint__text">向下滚动</span><span class="hint__line"></span></p>
+        <p class="hint" id="hint" aria-hidden="true"><span class="hint__text">向下滚动</span><span class="sign" data-sign></span></p>
 
         <div class="labels" id="labels"></div>
 
@@ -53,6 +53,8 @@
             <button type="button" class="way way--up" id="slice-back"><span class="way__arrow" aria-hidden="true"></span><span class="way__name" data-copy="slice.back">放回去</span><span class="way__how" data-copy="slice.back.how">向上滚动</span></button>
             <button type="button" class="way way--down" id="slice-observe"><span class="way__arrow" aria-hidden="true"></span><span class="way__name" data-copy="slice.go">置于镜下</span><span class="way__how" data-copy="slice.go.how">向下滚动</span></button>
           </div>
+          <!-- 不识字也看得懂的那个符号：鼠标的滚轮在往下滚（触屏上是手指往上推）。点它也行 -->
+          <button type="button" class="sign sign--go" id="slice-sign" data-sign aria-label="向下滚动，置于镜下"></button>
         </div>
 
         <!-- 观察：选中的切片被送到显微镜下。屏幕里的那一页是真的网页（iframe），用透视变换贴在屏幕上，镜头进屏时恰好占满窗口 -->

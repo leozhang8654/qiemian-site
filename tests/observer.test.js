@@ -7,20 +7,21 @@ import { observationShots } from '../src/stage/observer.js';
 import { BEATS, TOTAL, FIRST_PASS, scanLine, HOLD_AT, LEAVE_TO, pose, createSequencer } from '../src/observer/sequence.js';
 import { follow } from '../src/stage/timeline.js';
 import { pageFor, placeholder } from '../src/observer/pages.js';
+import { view, zoomRange, clipPath, outline, R_MIN, R_MAX } from '../src/observer/aperture.js';
 
 const steps = Array.from({ length: 2001 }, (_, i) => i / 2000);
 
 test('进度的每一刻，机构都在量程以内，而且首尾接得上', () => {
   for (const o of steps) {
     const p = pose(o);
-    for (const k of ['pickup', 'open', 'focus', 'east', 'south', 'line', 'fly', 'carriage', 'gate', 'clip', 'latch', 'lift', 'power', 'scan', 'reorg', 'enter', 'inside']) assert.ok(p[k] >= 0 && p[k] <= 1, `${k} ${p[k]} @ ${o}`);
+    for (const k of ['pickup', 'open', 'focus', 'east', 'south', 'line', 'fly', 'carriage', 'gate', 'clip', 'latch', 'lift', 'power', 'scan', 'zoom', 'lumen', 'enter', 'inside']) assert.ok(p[k] >= 0 && p[k] <= 1, `${k} ${p[k]} @ ${o}`);
     assert.ok(p.tilt >= 0 && p.tilt <= Math.PI / 2 + 1e-9);
   }
   const a = pose(0), b = pose(1);
   // 开始前：载物台在舱里，闸门关着，片夹平放；结束时：切片在镜下，台面升起，页面已经成形
   assert.deepEqual([a.fly, a.carriage, a.gate, a.lift, a.scan, a.enter], [0, 0, 0, 0, 0, 0]);
   assert.ok(Math.abs(a.tilt - Math.PI / 2) < 1e-9 && Math.abs(b.tilt - Math.PI / 2) < 1e-9);
-  assert.deepEqual([b.fly, b.carriage, b.gate, b.lift, b.scan, b.reorg, b.enter, b.clip, b.latch], [1, 0, 0, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual([b.fly, b.carriage, b.gate, b.lift, b.scan, b.zoom, b.enter, b.clip, b.latch], [1, 0, 0, 1, 1, 1, 1, 1, 1]);
   for (const [a0, b0] of Object.values(BEATS)) assert.ok(a0 >= 0 && b0 <= TOTAL && a0 < b0);
 });
 
@@ -174,4 +175,36 @@ test('横屏、竖屏和超宽屏的相机轨迹按时序排列，终点四角�
     });
   }
   screen.dispose();
+});
+
+test('屏幕上的图像只放大、不缩回，速度均匀；下一页开始露出来时，扫描已经完成', () => {
+  let prev = 0, top = 0; const speeds = [];
+  for (const o of steps) {
+    const p = pose(o);
+    assert.ok(p.zoom >= prev, `缩回去了 @ ${o}`); if (p.zoom > .16 && p.zoom < 1) speeds.push(p.zoom - prev);
+    if (p.zoom > 0) assert.ok(p.line > 0 || p.scan === 1); if (p.lumen > 0) assert.equal(p.scan, 1);
+    prev = p.zoom; top = Math.max(top, p.lumen);
+  }
+  assert.equal(prev, 1); assert.equal(top, 1);
+  const mid = speeds.slice(2, -2); assert.ok(Math.max(...mid) / Math.min(...mid) < 1.01, '中途快慢不匀');
+});
+
+test('核打开：横屏、竖屏、超宽屏里，洞里始终是页面，最后盖住整页', () => {
+  for (let i = 0; i < 720; i++) { const r = outline(i / 720 * Math.PI * 2); assert.ok(r >= R_MIN - 1e-9 && r <= R_MAX + 1e-9); }
+  const screenAspect = 1.85;
+  for (const [W, H] of [[1920, 1080], [390, 844], [1024, 1024], [3440, 1440]]) {
+    const a = W / H, page = { a, k: a >= screenAspect ? screenAspect / a : 1 }, cfg = { range: zoomRange(screenAspect, page), focus: [.41, .63], page, depth: .62 };
+    let last = 0;
+    for (const o of steps) {
+      const v = view(pose(o), cfg);
+      assert.ok(v.hole >= last - 1e-12, '洞缩小了'); last = v.hole;
+      assert.ok(v.scale <= 1 && v.scale >= .62 - 1e-9);
+      // 洞还没大过页面的短边以前，看不见页面的边
+      const half = Math.min(a, 1) / 2 * page.k, far = v.hole * R_MAX + Math.hypot(...v.at);
+      if (v.hole > .001 && v.hole * R_MAX < half) assert.ok(half * v.scale >= far - .012, `${W}×${H}：洞里露出了页面的边 @ ${o}`);
+      if (v.hole > .02) assert.ok(Math.hypot(...v.at) < .006, `${W}×${H}：洞不在正中 @ ${o}`);
+    }
+    const end = view(pose(1), cfg); assert.equal(end.scale, 1); assert.equal(clipPath(end, page, W, H), '', `${W}×${H}：到位时还裁着`);
+    assert.match(clipPath(view(pose(.85), cfg), page, W, H), /^polygon\(/);
+  }
 });

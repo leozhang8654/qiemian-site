@@ -6,6 +6,7 @@ import { applyLayout, copy, writeText } from './layout.js';
 import { CHAPTERS, clamp01, follow, scrollOf, storyOf, SCROLL_LEN } from './stage/timeline.js';
 import { createSequencer } from './observer/sequence.js';
 import { pageFor } from './observer/pages.js';
+import { clipPath } from './observer/aperture.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -18,7 +19,7 @@ let P = null, target = 0, cur = 0, curV = 0, chapterNow = -1, focusNow = -1, las
 // Direct mode 用的阶段按钮（比章节细）：[名字, 剧情时间]
 // 1 以后是「观察」那一段（切片被送到显微镜下）：1 + 进度
 const STAGES = [['房间', 0], ['退出', 0.2], ['城市', 0.325], ['扫描', 0.48], ['线框', 0.625], ['重组', 0.75], ['人', 0.845], ['切开', 0.915], ['切面', 1],
-  ['出片', 1.1], ['悬臂', 1.2], ['进槽', 1.34], ['放平', 1.457], ['对焦', 1.623], ['镜下', 1.703], ['成页', 1.914], ['进屏', 2]];
+  ['出片', 1.092], ['悬臂', 1.184], ['进槽', 1.313], ['放平', 1.421], ['对焦', 1.574], ['镜下', 1.648], ['组织', 1.79], ['细胞', 1.85], ['洞开', 1.92], ['进屏', 2]];
 const stageAt = (t) => { let i = 0; STAGES.forEach(([, u], k) => { if (t >= u - 0.03) i = k; }); return i; };
 
 // ---------- 滚动位置 ↔ 时间 ----------
@@ -90,7 +91,7 @@ function tick(now) {
   requestAnimationFrame(tick);
   const dt = Math.min(0.1, Math.max(0, (now - lastTick) / 1000)); lastTick = now;
   if (!P) return;
-  settle(now);
+  settle(now); drawSign();
   if (track && track.screens !== P.tune.obsScroll && seq.state !== 'leaving') {   // Direct 里改了滚动长度：停在原来的那一刻
     const goal = seq.goal; layTrack(track.i, track.top); if (seq.state !== 'idle') scrollTo({ top: yObs(goal), behavior: 'instant' });
   }
@@ -138,6 +139,17 @@ for (const type of ['wheel','touchstart']) addEventListener(type, () => {
 }, { passive:true });
 
 // ---------- 界面 ----------
+// 「往下滚」的符号：有鼠标的画鼠标，滚轮往下走，下面三个箭头一个接一个亮；触屏的画手机，一个指印往上推
+const touch = matchMedia('(pointer: coarse)').matches;
+const SIGN = touch
+  ? '<svg viewBox="0 0 64 112" aria-hidden="true"><rect class="sign__body" x="10" y="3" width="44" height="80" rx="9"/><path class="sign__trail" d="M32 64V26"/><circle class="sign__tip" cx="32" cy="64" r="7.5"/><path class="sign__arrow" d="M20 100l12-10 12 10"/></svg>'
+  : '<svg viewBox="0 0 64 132" aria-hidden="true"><rect class="sign__body" x="13" y="3" width="38" height="62" rx="19"/><path class="sign__wheel" d="M32 17v11"/><path class="sign__arrow" d="M17 78l15 12 15-12"/><path class="sign__arrow" d="M17 95l15 12 15-12"/><path class="sign__arrow" d="M17 112l15 12 15-12"/></svg>';
+document.querySelectorAll('[data-sign]').forEach((el) => { el.innerHTML = SIGN; el.classList.toggle('is-touch', touch); });
+let signLook = '';
+function drawSign() {   // Direct 里调的大小、快慢、亮度
+  const { signSize: z, signSpeed: v, signBright: b } = P.tune, look = [z, v, b].join(); if (look === signLook) return; signLook = look;
+  stage.style.setProperty('--sign-size', z); stage.style.setProperty('--sign-time', `${(2 / v).toFixed(2)}s`); stage.style.setProperty('--sign-bright', b);
+}
 const chaptersEl = $('chapters');
 // 程序填进去的文字（章节、切片编号、索引）：每段都带 data-copy，Direct 的 Text 工具改写后存在 tune.copy，这里重画
 const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
@@ -203,7 +215,7 @@ function onSelect(i) {
   if (i < 0 && seq.state !== 'idle' && !closing) endObserve(true);   // 场景自己把它放回去了（比如滚走了）
   focusNow = i; if (i >= 0) pickTop = Math.min(scrollY, yOf(1));
   if (i < 0) dropTrack();
-  else P?.needObserver().then((ob) => { observeBtn.hidden = !ob; if (ob && focusNow === i && seq.state === 'idle' && !closing) layTrack(i); });   // 显微镜没取到：不给这个按钮，也没有往下滚的那一截
+  else P?.needObserver().then((ob) => { observeBtn.hidden = $('slice-sign').hidden = !ob; if (ob && focusNow === i && seq.state === 'idle' && !closing) layTrack(i); });   // 显微镜没取到：不给这个按钮，也没有往下滚的那一截
   sliceNote.classList.toggle('is-on', i >= 0); end.classList.toggle('is-on', i < 0 && cur > 0.985);
   if (i >= 0) { const k = (P?.giant.shown || []).indexOf(i) + 1 || i + 1, el = $('sliceNo'); el.dataset.copy = `slice.${k}`; writeText(el, copy(el.dataset.copy, String(k).padStart(2, '0'))); }
 }
@@ -213,15 +225,16 @@ $('slice-back').addEventListener('click', () => P && P.focus(-1));
 // 滚动就是进度，往回滚就倒着走。时序和状态在 observer/sequence.js，哪一片去哪一页在 observer/pages.js；
 // 这里只管页面这一半：滚动的那一截（layTrack）、按钮、那一页本身（一个 iframe），和把它按透视贴到屏幕上。
 const seq = createSequencer(), next = $('next'), observeBtn = $('slice-observe');
-let pageReady = false, pageAlpha = 0, live = false, closing = false, homing = false, specimenURL = '', pageToken = 0, loadedFor = -1, pushed = false, obsTimer = 0, pageTop = 0;   // pageTop：那一页最近一次还没滚到顶是什么时候
+let pageReady = false, live = false, closing = false, homing = false, specimenURL = '', pageToken = 0, loadedFor = -1, pushed = false, obsTimer = 0, pageTop = 0;   // pageTop：那一页最近一次还没滚到顶是什么时候
 const pageNo = (i) => (P.giant.shown.indexOf(i) + 1) || i + 1;
 
 // 「置于镜下」：替人滚第一下，切片离开身体，后面就跟着手走了
-observeBtn.addEventListener('click', () => {
+const goObserve = () => {
   if (!P || !track || focusNow !== track.i || seq.state !== 'idle' || closing) return;
   if (!reduce) document.body.classList.add('is-nudged');   // 替人滚了第一下：停住以后提示还要接着往下滚
   scrollTo({ top: yObs(reduce ? 1 : 0.12), behavior: reduce ? 'instant' : 'smooth' });
-});
+};
+observeBtn.addEventListener('click', goObserve); $('slice-sign').addEventListener('click', goObserve);
 function beginObserve(o) {
   const i = track.i;
   if (!P.observe(i)) return;
@@ -230,14 +243,14 @@ function beginObserve(o) {
 }
 function enterObserve(i) {
   document.body.classList.add('is-observing'); document.body.classList.remove('is-arriving', 'is-arrived');
-  live = false; pageAlpha = 0;
+  live = false;
   if (loadedFor === i) next.hidden = false; else loadPage(i);   // 在起点来回滚：那一页不重新取
 }
 // 滚回了起点：切片又在手边，界面回来，还可以再往下滚
 // 页面那一层收起来，场景还在画
 function hidePage() {
   if (live) P.pause(false);
-  live = false; pageAlpha = 0; next.hidden = true; next.className = 'next'; next.style.cssText = '';
+  live = false; next.hidden = true; next.className = 'next'; next.style.cssText = '';
   document.body.classList.remove('is-arriving', 'is-arrived');
 }
 // 按钮、Esc、后退键：切片自己飞回来，放回那一排里，回到目录。离得远（包括从那一页里退出来）就暗一下，直接落到放回去那一步，不再倒着经过显微镜
@@ -258,13 +271,14 @@ function homeObserve() {
   homing = false; toDirectory();
   if (history.state?.observer) history.replaceState(null, '', location.pathname + location.search);
 }
-// 那一页：现在才去取。量出它第一屏的字行（显微图像会重组成这个样子），把这一片的截面交给它
+// 那一页：现在才去取。它是什么都行，这里只要它载入好、知道它的底色；同源的页面还会收到这一片的截面图
 function loadPage(i) {
   const no = pageNo(i), total = P.giant.shown.length, page = pageFor(no, total), token = ++pageToken; loadedFor = i;
   pageReady = false; next.hidden = false; next.className = 'next'; next.style.cssText = ''; next.title = page.title || `第 ${no} 片`;
+  const said = page.wait ? new Promise((resolve) => { onPageReady = resolve; setTimeout(resolve, 12000); }) : null;   // 三维的页面自己说画好了没有；一直不说也不能把人卡住
   next.onload = async () => {
     if (token !== pageToken) return;
-    let doc = null; try { doc = next.contentDocument; } catch { /* 不同源的页面：照常显示，只是量不了 */ }
+    let doc = null; try { doc = next.contentDocument; } catch { /* 不同源的页面：照常显示 */ }
     if (doc?.body) {
       try { await Promise.race([doc.fonts.ready, new Promise((r) => setTimeout(r, 1500))]); } catch { /* 没有字体接口 */ }
       if (token !== pageToken) return;
@@ -276,81 +290,37 @@ function loadPage(i) {
           if (specimenURL) URL.revokeObjectURL(specimenURL);
           specimenURL = URL.createObjectURL(blob);
           next.contentWindow?.postMessage({ type: 'qiemian:specimen', no, total, image: specimenURL }, location.origin);
-          // 下一帧再量，避免把画面中即将消失的空图提示编成字形。
-          await new Promise((resolve) => requestAnimationFrame(resolve));
-          if (token !== pageToken) return;
         }
       }
-      P.setLayout(measure(doc));
     }
-    pageReady = true;
+    if (said) await said;
+    if (token !== pageToken) return;
+    setGround(page, doc); pageReady = true;
   };
   next.src = new URL(page.url, document.baseURI).href;
 }
-function measure(doc) {
-  const W = next.clientWidth || 1, H = next.clientHeight || 1, rects = [], view = doc.defaultView;
-  const fig = doc.querySelector('[data-specimen]'), fr = fig?.getBoundingClientRect();
-  // 同源页就地量字，保留网页实际换行、字号和字距。离屏画布仅给粒子提供落点。
-  const bitmap = doc.createElement('canvas'), scale = Math.min(1.5, 1440 / Math.max(W,H));
-  bitmap.width = Math.ceil(W * scale); bitmap.height = Math.ceil(H * scale);
-  const ctx = bitmap.getContext('2d');
-  ctx.scale(scale,scale);
-  ctx.fillStyle = '#fff';
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT), range = doc.createRange();
-  for (let n; (n = walker.nextNode());) {
-    const el = n.parentElement;
-    if (!n.textContent.trim() || !el || el.closest('script, style, [hidden]')) continue;
-    const st = view.getComputedStyle(el);
-    if (el.closest('[data-specimen]') && !el.closest('figcaption')) continue;
-    if (st.visibility === 'hidden' || st.display === 'none' || +st.opacity === 0) continue;
-    range.selectNodeContents(n);
-    const lines = [...range.getClientRects()];
-    let from = 0;
-    for (const r of lines) {
-      if (r.width <= 2 || r.height <= 2 || r.top >= H) continue;
-      let to = n.length;
-      if (lines.length > 1) {
-        // 二分查找该行末尾，不逐字读布局。
-        let lo = from, hi = n.length;
-        while (lo < hi) {
-          const mid = (lo + hi + 1) >> 1;
-          range.setStart(n, from); range.setEnd(n, mid);
-          if (range.getBoundingClientRect().bottom <= r.bottom + .5) lo = mid;
-          else hi = mid - 1;
-        }
-        to = Math.max(from, lo);
-      }
-      const text = n.data.slice(from,to).trim();
-      from = to;
-      if (r.bottom <= 0 || !text) continue;
-      rects.push({ x: r.left/W, y: r.top/H, w: r.width/W, h: r.height/H });
-      ctx.font = [st.fontStyle,st.fontWeight,st.fontSize,st.fontFamily].join(' ');
-      ctx.letterSpacing = st.letterSpacing === 'normal' ? '0px' : st.letterSpacing;
-      const fm = ctx.measureText(text);
-      const ascent = fm.fontBoundingBoxAscent ?? parseFloat(st.fontSize)*.8;
-      const descent = fm.fontBoundingBoxDescent ?? parseFloat(st.fontSize)*.2;
-      ctx.fillText(text,r.left,r.top+(r.height+ascent-descent)/2,r.width);
-    }
+// 下一页的底色：pages.js 里写了就用它，否则看页面自己的 theme-color，再看它的背景；都没有就是白的（浏览器给网页的默认底色）。
+// 它先从核里透出来，也垫在网页底下
+let onPageReady = null, ground = '';
+function setGround(page, doc) {
+  const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const paint = (css) => { if (!css) return null; g.clearRect(0, 0, 1, 1); g.fillStyle = '#0000'; g.fillStyle = css; g.fillRect(0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data; return d[3] > 200 ? [d[0], d[1], d[2]] : null; };
+  let found = paint(page.ground);
+  if (!found && doc?.documentElement) {
+    const bg = (el) => paint(el && doc.defaultView.getComputedStyle(el).backgroundColor);
+    found = bg(doc.body) || bg(doc.documentElement) || paint(doc.querySelector('meta[name="theme-color"]')?.content);
   }
-  const { width, height } = bitmap;
-  const pixels = ctx.getImageData(0,0,width,height).data, ink = [];
-  for (let y = height-1; y >= 0; y--) for (let x = 0; x < width; x++) {
-    if (pixels[4*(x+y*width)+3] > 85) ink.push((x+.5)/width, 1-(y+.5)/height);
-  }
-  return { hero: fr && fr.width > 8 ? { x: fr.left/W, y: fr.top/H, w: fr.width/W, h: fr.height/H } : null, rects, ink };
+  found ||= doc ? [255, 255, 255] : [6, 9, 10];
+  ground = `rgb(${found.join(' ')})`; P.setTint(found.map((v) => v / 255));
 }
-new ResizeObserver(() => {
-  if (!pageReady || live || next.hidden) return;
-  const doc = next.contentDocument;
-  if (doc?.body) P.setLayout(measure(doc));
-}).observe(next);
+const tell = (type) => { try { next.contentWindow?.postMessage({ type }, '*'); } catch { /* 页面已经不在了 */ } };
 function stepObserve(dt) {
   if (closing) return;
   if (reduce) {
     if (seq.goal < 0.98 && !obsTimer && (seq.state === 'page' || seq.state === 'held')) { if (live) unlive(); seq.reset(); return endObserve(); }   // 往回滚：暗一下，回到切片
     if (seq.state === 'held' && pageReady && !obsTimer) {   // 页面好了：暗一下，切到页面
       veil.classList.add('is-on');
-      obsTimer = setTimeout(() => { obsTimer = 0; if (seq.skip(true)) { P.setO(1); P.snap(); pageAlpha = 1; } requestAnimationFrame(() => requestAnimationFrame(() => veil.classList.remove('is-on'))); }, 330);
+      obsTimer = setTimeout(() => { obsTimer = 0; if (seq.skip(true)) { P.setO(1); P.snap(); } requestAnimationFrame(() => requestAnimationFrame(() => veil.classList.remove('is-on'))); }, 330);
       return;
     }
   }
@@ -381,35 +351,39 @@ function homography(w, h, [[x0, y0], [x1, y1], [x2, y2], [x3, y3]]) {
   return `matrix3d(${m.map((v) => +v.toFixed(9)).join(',')})`;
 }
 // 场景每一帧告诉这里：那一页的四个角现在落在窗口的哪里
-function onObserver({ quad, front, clear, pose }) {
-  if (import.meta.env.DEV) window.__obs = { front, clear, reorg: pose?.reorg, enter: pose?.enter, quad };
+function onObserver({ quad, front, clear, pose, hole }) {
+  if (import.meta.env.DEV) window.__obs = { front, clear, zoom: pose?.zoom, hole, quad };
   if (seq.state === 'idle' || closing || live) return;
   const W = stage.clientWidth, H = stage.clientHeight;
-  // 真实的页面在粒子排成字形后接管；屏幕在镜头背后、或被仪器挡住时不显示（下面是画出来的骨架）
-  const want = front && clear && pageReady ? clamp01((pose.reorg - .754) / .234) : 0;
-  pageAlpha = want * want * (3 - 2 * want);
-  const on = pageAlpha > 0.004;
-  next.style.opacity = on ? pageAlpha.toFixed(3) : '0'; next.classList.toggle('is-flying', on);
-  if (on) next.style.transform = homography(W, H, quad);
-  document.body.classList.toggle('is-arriving', pose.reorg > .20);
+  // 核打开多大，真正的网页就露出多大：按同一条轮廓裁。屏幕在镜头背后、或被仪器挡住时不显示（洞里是下一页的底色）
+  const on = !!hole && front && clear && pageReady && hole.hole > 0.0005;
+  next.style.opacity = on ? '1' : '0'; next.classList.toggle('is-flying', on);
+  if (on) {
+    const k = hole.scale;
+    next.style.background = ground;
+    next.style.transform = homography(W, H, quad) + (k < 1 ? ` translate(${(W * (1 - k) / 2).toFixed(3)}px,${(H * (1 - k) / 2).toFixed(3)}px) scale(${k.toFixed(6)})` : '');
+    next.style.clipPath = clipPath(hole, hole.page, W, H) || 'none';
+  }
+  document.body.classList.toggle('is-arriving', pose.lumen > 0);
   // 到位：四个角和窗口的四个角都差不到三分之一个像素。去掉变换，从这一刻起它就是一张普通的网页
-  if (seq.state === 'page' && pageAlpha > 0.995 && Math.max(...quad.map(([x, y], k) => Math.hypot(x - (k === 1 || k === 2 ? W : 0), y - (k >= 2 ? H : 0)))) < 0.34) arrive();
+  if (seq.state === 'page' && on && Math.max(...quad.map(([x, y], k) => Math.hypot(x - (k === 1 || k === 2 ? W : 0), y - (k >= 2 ? H : 0)))) < 0.34) arrive();
 }
 function arrive() {
-  live = true; next.style.cssText = ''; next.className = 'next is-live'; document.body.classList.add('is-arrived'); P.pause(true);
+  live = true; next.style.cssText = `background:${ground}`; next.className = 'next is-live'; document.body.classList.add('is-arrived'); P.pause(true);
   try { next.contentWindow.focus(); } catch { /* 不同源 */ }
+  tell('qiemian:arrived');
   const no = String(pageNo(seq.slice)).padStart(2, '0');
   // 浏览器的后退键也能回到切面。来回滚着进出只占一条历史记录
   if (!history.state?.observer) { history[pushed ? 'replaceState' : 'pushState']({ observer: no }, '', `#specimen-${no}`); pushed = true; }
 }
 // 页面重新变回屏幕里的画面，场景接着画
 function unlive() {
-  P.pause(false); live = false; pageAlpha = 1; next.className = 'next is-flying'; next.style.opacity = '1'; document.body.classList.remove('is-arrived');
+  P.pause(false); live = false; tell('qiemian:leaving'); next.className = 'next is-flying'; next.style.opacity = '1'; document.body.classList.remove('is-arrived');
   if (seq.state === 'leaving') return;
   try { next.contentWindow.scrollTo(0, 0); } catch { /* 不同源 */ }
   if (history.state?.observer) history.replaceState(null, '', location.pathname + location.search);
 }
-// 从页面回到切面：镜头先从屏幕里退出来，页面散回成点，然后回到切片
+// 从页面回到切面：镜头从屏幕里退出来，洞合上，然后回到切片
 function leavePage() {
   if (seq.state !== 'page' || closing) return;
   if (!reduce) seq.back();
@@ -421,7 +395,7 @@ function cancelObserve() { if (seq.state === 'page') leavePage(); else if (seq.s
 function endObserve(instant = false) {
   if (closing) return; closing = !instant; clearTimeout(obsTimer); obsTimer = 0;
   const done = () => {
-    pageToken++; loadedFor = -1; seq.reset(); pageReady = live = false; pageAlpha = 0;
+    pageToken++; loadedFor = -1; seq.reset(); pageReady = live = false;
     next.hidden = true; next.onload = null; next.removeAttribute('src'); next.className = 'next'; next.style.cssText = '';
     if (specimenURL) { URL.revokeObjectURL(specimenURL); specimenURL = ''; }
     document.body.classList.remove('is-observing', 'is-nudged', 'is-homing', 'is-arriving', 'is-arrived');
@@ -444,7 +418,7 @@ function seekObserve(o) {
 }
 $('obs-skip').addEventListener('click', () => { if (seq.skip(pageReady)) { scrollTo({ top: track.top + track.len, behavior: 'instant' }); P.setO(seq.o); P.snap(); } });
 $('obs-cancel').addEventListener('click', cancelObserve);
-addEventListener('message', (e) => { if (e.source !== next.contentWindow || e.data?.type !== 'qiemian:back') return; if (history.state?.observer) history.back(); else leavePage(); });
+addEventListener('message', (e) => { if (e.source !== next.contentWindow) return; if (e.data?.type === 'qiemian:ready') onPageReady?.(); if (e.data?.type !== 'qiemian:back') return; if (history.state?.observer) history.back(); else leavePage(); });
 addEventListener('popstate', () => { pushed = false; if (seq.state === 'page') leavePage(); });
 // 按了「返回切面」、正在退出来的那一两秒：不听滚动的
 for (const type of ['wheel', 'touchmove']) addEventListener(type, (e) => { if (seq.state === 'leaving' || closing || homing) e.preventDefault(); }, { passive: false });
@@ -507,7 +481,7 @@ else {
     requestAnimationFrame(tick);
     if (import.meta.env.DEV) { window.__P = P; window.__land = land; window.__shot = shot; window.__seq = seq; directButton();
       // 不等浏览器，立刻走 n 帧（面板在后台时动画帧很慢，检查完整流程用）
-      window.__run = (n = 1, dt = 1 / 60) => { for (let i = 0; i < n; i++) { if (seq.state !== 'idle') stepObserve(dt); P.step(1); } return { state: seq.state, o: +seq.o.toFixed(4), live, pageReady, alpha: +pageAlpha.toFixed(3) }; }; }
+      window.__run = (n = 1, dt = 1 / 60) => { for (let i = 0; i < n; i++) { if (seq.state !== 'idle') stepObserve(dt); P.step(1); } return { state: seq.state, o: +seq.o.toFixed(4), live, pageReady }; }; }
   }).catch((err) => { console.error(err); fallback('3D 画面没能载入，下面是五个阶段的静帧。'); });
 }
 

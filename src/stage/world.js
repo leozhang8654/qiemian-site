@@ -364,7 +364,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     if (watching) {
       camera.updateMatrixWorld(); const pts = observer.corners(); let front = true;
       const quad = pts.map((p) => { if (v3.copy(p).applyMatrix4(camera.matrixWorldInverse).z > -1) front = false; v3.copy(p).project(camera); return [(v3.x * 0.5 + 0.5) * VW, (-v3.y * 0.5 + 0.5) * VH]; });
-      onObserver({ o: O, quad, front, clear: front && !observer.blocked(camera.position, pts), pose: op });
+      onObserver({ o: O, hole: observer.screen.hole, quad, front, clear: front && !observer.blocked(camera.position, pts), pose: op });
     }
     // 自适应画质：持续掉帧就降低分辨率
     fAcc += dt; frames++;
@@ -497,7 +497,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     setO(o) { O = clamp01(o); dirty = true; }, get o() { return O; },
     step(n = 1) { for (let i = 0; i < n; i++) frame(Math.max(last, performance.now()) + 16.7); },   // 开发用：不等浏览器，立刻走几帧（面板在后台时动画帧很慢）
     pause(v) { paused = !!v; last = performance.now(); dirty = true; },   // 页面盖住了整个画面：不用再画
-    specimen: (size) => observer?.screen.image(size), setLayout: (l) => observer?.screen.setLayout(l),
+    specimen: (size) => observer?.screen.image(size), setTint: (rgb) => observer?.screen.setTint(rgb),
     snap() { snapNext = true; dirty = true; },
     invite() { waveT = Math.max(waveT, 0) > 1.6 || waveT < 0 ? 0 : waveT; },   // 马上亮一遍（在目录页往下滚、又什么都没选的时候）
     focus: setFocus, get focused() { return focus; },

@@ -30,14 +30,15 @@ export const TUNE_DEFAULTS = {
   pointSize: 1, pointEnergy: .08, pointLift: 1, pointBend: 1, exitPace: 1.93, morphEase: .75, morphPace: 1.65,
   sliceGap: 2.75, sliceShear: 1.22, sliceGlass: 1, dropFirst: true, inactiveDim: 0.18, cutLight: 1, spreadPace: SLICE_PACE.spread,
   // 滚动的惯性；放回切片用多久；没选时切片逐片亮起的幅度和间隔
+  signSize: 1, signSpeed: 1, signBright: 1,   // 「往下滚」的大标识
   scrollLag: .2, returnTime: 1.1, invite: .13, inviteEvery: 5,
   // 切口里面：虚拟解剖（anatomy.js）。前四个即时生效，其余的烘在切口贴图里，改了自动重烘
   anatRelief: 2.4, anatSheen: 1, anatAmb: 0.26, anatEdge: 1,
   anatFiber: 1, anatCells: 1, anatIso: 1, anatJade: 0.55, anatFat: 1, anatBone: 1, anatVar: 0.18, anatWall: 1, anatGut: 1,
   // 观察（THE OBSERVER）：选中的切片被送到显微镜下，屏幕上出现下一页
-  obsScroll: 4.8, obsFade: .12, obsReturn: 1.2, obsExposure: 1.16, obsKey: 1, obsAmb: 1, obsEnv: 1, obsLamp: 1, obsLine: 1, obsShadow: 1, obsAO: 1, obsSeam: 1, obsLit: 0, obsRim: 1, obsHaze: 1, obsPlan: 1,
+  obsScroll: 5.2, obsFade: .11, obsReturn: 1.2, obsExposure: 1.16, obsKey: 1, obsAmb: 1, obsEnv: 1, obsLamp: 1, obsLine: 1, obsShadow: 1, obsAO: 1, obsSeam: 1, obsLit: 0, obsRim: 1, obsHaze: 1, obsPlan: 1,
   obsWear: 1, obsCopper: 1, obsSplay: 1, obsFocus: 1, obsProbe: 1, obsBeam: 1,
-  screenZoom: 1, screenCells: 1, screenData: 1, screenInk: 1,
+  screenZoom: 1, screenCells: 1, screenData: 1, screenRim: 1, screenDepth: .62,
   screenBright: 1, screenGlass: 1, screenStandby: 1, screenMarks: 1,
 };
 

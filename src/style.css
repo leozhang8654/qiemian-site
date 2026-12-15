@@ -66,12 +66,29 @@ body.is-directing .chips{display:flex}
 .chapters button:hover span,.chapters button:focus-visible span,.chapters button[aria-current="true"] span{opacity:1;transform:none}
 .chapters button[aria-current="true"]::after{width:34px;background:var(--jade)}
 
-/* 「向下滚动」：一句话，底下一道玉色的光顺着线往下走。开场出现 */
-.hint{position:absolute;z-index:5;left:50%;bottom:0;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:14px;font:500 var(--t-s)/1 var(--sans);letter-spacing:.5em;color:var(--ink);text-shadow:0 0 18px rgb(1 2 3 / .9);opacity:var(--title,1);pointer-events:none;transition:opacity var(--d) var(--ease)}
+/* 「往下滚」的符号：不识字也看得懂。选中一片以后放大一号，是那一页上最醒目的动静；线条细、不填色，画面还是画面 */
+.sign{--h:calc(clamp(84px,12vh,120px)*var(--sign-size,1));display:block;height:var(--h);opacity:var(--sign-bright,1);color:var(--ink);filter:drop-shadow(0 0 10px rgb(1 2 3 / .9))}
+.sign svg{display:block;height:100%;width:auto;overflow:visible;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.sign__wheel{stroke:var(--jade);stroke-width:4.4;animation:wheel var(--sign-time,2s) cubic-bezier(.45,0,.25,1) infinite}
+.sign__arrow{stroke-width:3;animation:fall var(--sign-time,2s) ease-in-out infinite}
+.sign__arrow:nth-of-type(3){animation-delay:calc(var(--sign-time,2s)*.17)}
+.sign__arrow:nth-of-type(4){animation-delay:calc(var(--sign-time,2s)*.34)}
+@keyframes wheel{0%{transform:translateY(-2px);opacity:0}18%{opacity:1}62%{transform:translateY(19px);opacity:1}82%,100%{transform:translateY(23px);opacity:0}}
+@keyframes fall{0%,12%{opacity:.3;transform:translateY(-5px);stroke:var(--ink)}44%{opacity:1;transform:none;stroke:var(--jade)}84%,100%{opacity:.3;transform:translateY(5px);stroke:var(--ink)}}
+/* 触屏：指印从下往上推，后面拖着一道痕 */
+.sign__tip{fill:var(--jade);stroke:none;animation:push var(--sign-time,2s) cubic-bezier(.45,0,.2,1) infinite}
+.sign__trail{stroke:var(--jade);stroke-width:5;stroke-dasharray:38;animation:trail var(--sign-time,2s) cubic-bezier(.45,0,.2,1) infinite}
+.sign.is-touch .sign__arrow{animation-name:rise}
+@keyframes push{0%{transform:none;opacity:0}16%{opacity:1}62%{transform:translateY(-38px);opacity:1}84%,100%{transform:translateY(-38px);opacity:0}}
+@keyframes trail{0%,16%{stroke-dashoffset:38;opacity:.5}62%{stroke-dashoffset:0;opacity:.38}84%,100%{stroke-dashoffset:0;opacity:0}}
+@keyframes rise{0%,12%{opacity:.2;transform:translateY(5px)}46%{opacity:1;transform:none}84%,100%{opacity:.2;transform:translateY(-5px)}}
+.sign--go{--h:calc(clamp(120px,25vh,280px)*var(--sign-size,1));margin:clamp(14px,2.8vh,34px) 0 0 calc(var(--h)*-.09)}
+.sign--go:hover{color:var(--jade)}
+.sign--go[hidden]{display:none}
+
+/* 开场的「向下滚动」，和点了「置于镜下」以后停住的那一下 */
+.hint{position:absolute;z-index:5;left:50%;bottom:calc(var(--pad)*.7 + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:16px;font:500 var(--t-s)/1 var(--sans);letter-spacing:.5em;color:var(--ink);text-shadow:0 0 18px rgb(1 2 3 / .9);opacity:var(--title,1);pointer-events:none;transition:opacity var(--d) var(--ease)}
 .hint__text{padding-left:.5em}
-.hint__line{position:relative;width:1px;height:clamp(44px,8.4vh,84px);overflow:hidden;background:linear-gradient(rgb(143 230 198 / .1),rgb(143 230 198 / .42))}
-.hint__line::after{content:"";position:absolute;left:0;top:0;width:100%;height:46%;background:linear-gradient(transparent,var(--jade));animation:run-down 2.2s cubic-bezier(.5,0,.3,1) infinite}
-@keyframes run-down{0%{transform:translateY(-100%)}78%,100%{transform:translateY(220%)}}
 @keyframes run-up{0%{transform:translateY(220%)}78%,100%{transform:translateY(-100%)}}
 
 /* 切片的编号（位置由 main.js 每帧摆放） */
@@ -201,9 +218,11 @@ html.reduce *,html.reduce *::before,html.reduce *::after{animation:none!importan
   /* 竖排在右下角，让开左边的编号和按钮 */
   .hint{left:auto;right:calc(var(--pad) + 4px);transform:none}
   .hint__text{writing-mode:vertical-rl;padding:.5em 0 0}
+  .hint .sign{--h:64px}
+  /* 大的那个放在切片和编号之间的空地上 */
+  .sign--go{--h:calc(clamp(76px,12.5svh,112px)*var(--sign-size,1));position:absolute;right:calc(50% - 32px);bottom:calc(100% + 4.2rem);margin:0}
   .end__rise{display:none}
   body.is-observing .hint{bottom:calc(var(--pad) + 3.6rem + env(safe-area-inset-bottom))}
-  body.is-observing .hint__line{height:30px}
   .end__hint{align-items:flex-start;font-size:1.25rem;letter-spacing:.2em;padding-left:0}
   /* 停在切面上时，那一行字让位给「从头再看 / 索引」 */
   .end{left:var(--pad);transform:none;align-items:flex-start}
@@ -216,7 +235,8 @@ html.reduce *,html.reduce *::before,html.reduce *::after{animation:none!importan
   .end__hint{font-size:var(--t-m)}
   .end__nav{margin-top:0}
   .hint{flex-direction:row;bottom:14px}
-  .hint__line{height:26px}
+  .hint .sign{--h:44px}
+  .sign--go{--h:calc(64px*var(--sign-size,1));position:absolute;left:100%;top:0;margin:10px 0 0 -22px}
   .way{min-height:40px}
   .labels{display:flex;inset:7% 0 auto;justify-content:center}
   .labels button{position:static;transform:none!important;margin:0;place-items:center;min-width:0;width:7vw}

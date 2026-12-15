@@ -34,6 +34,25 @@
 
 ![扫描后的城市轮廓](public/img/still-scan.jpg)
 
+## 切开以后：观察（THE OBSERVER）
+
+停在切面上，点一片（或它的编号）把它抽出来，再点「置于镜下」：
+
+| | 发生什么 |
+|---|---|
+| 出片 | 这一片顺着它被抽出来的方向继续往东走，离开人体。镜头向左摇着跟它，栈桥尽头的载物台、样品舱的一角先进画面。 |
+| 进槽 | 载物台已经沿导轨开到栈桥尽头，片夹立起来等着。切片本来就夹在两块玻璃之间，是一张现成的玻片：它顺着槽滑进片夹，挡块合上，压条落下。 |
+| 放平 | 片夹把它放平（剖面朝上），载物台退回样品舱，闸门落下，台面升到物镜的极靴下面。 |
+| 镜下 | 镜柱自上而下通电。电子束来回扫过切片，屏幕上先粗后细一行行出图：就是切口上那一张截面，放大到看得见组织。 |
+| 成页 | 图像缩回成下一页里的标本图，图上亮的地方散成点，飞到下一页的字行上排成骨架，真实的页面盖上来。 |
+| 进屏 | 镜头转向屏幕、正对、推进去，边框退出画面，页面恰好占满窗口。从这一刻起它就是一张普通的网页。 |
+
+那台显微镜是一座建筑：镜柱高约 4.6 公里，是巨人的九倍。远看是显微镜（底座、镜臂、调焦轮、镜筒压着载物台、物镜下一张玻片），近看是电镜（电子枪、加速管、聚光镜、中间镜、投影镜、光阑的测微头、带闸门的样品舱、二次电子探测器）。它立在巨人东面 4.6 公里处，前面所有的镜头都背对着它。
+
+屏幕里的那一页是**真的网页**：一个 `iframe`，每一帧按屏幕四角在窗口里的位置做透视变换贴上去；镜头到位时四个角和窗口四个角相差不到三分之一个像素，这时去掉变换。字体、颜色、位置不经过任何替换，所以没有切换的那一下。页面里的「返回切面」、Esc 和浏览器的后退键都能回来（镜头先从屏幕里退出来）。途中可以「跳过」（直接到页面）或「放回去」（取消）。系统设了「减弱动态效果」时不放运送和扫描：直接是显微镜和屏幕的那个画面，页面好了暗一下切过去。
+
+**哪一片去哪一页**在 `src/observer/pages.js` 里指定；现在每一片都去临时页面 `public/pages/specimen.html`：`pageFor(no, total)` 返回 `{ url, title }`，`no` 从 1 数起。全程默认 9 秒（Direct：观察 · 全程几秒）。
+
 ## 实现
 
 - `src/stage/districts.js` 组织主街视廊、低层街区与塔楼组团。主镜头位于 205 米高处，垂直视角 25°，扫描后升高。
@@ -43,6 +62,7 @@
 - `src/stage/contours.js` 计算坐姿网格与水平面的交线，每条城市边对应一段剖线。建筑和窗格共用离场轨迹。
 - `src/stage/figure.js` 在房间、重构和切片场景共用同一份人偶和椅子网格。切口使用由模型生成的掩膜，触控与鼠标均能选片。
 - `src/stage/anatomy.js` 生成切口里面的虚拟解剖。人体图谱按人偶的骨架装进外壳、摆成同一个坐姿（`tools/blender/build_anatomy.py`），打开页面时在显卡上烘出每一刀的真实截面：骨、肌肉、脑、心肺和内脏各有自己的纹理，相邻两刀连续。
+- `src/stage/observer.js` 读入显微镜，负责材质、投影、机构的动作、切片的搬运和镜头关键帧；`observer-screen.js` 是屏幕上的显微图像和重组成页面骨架的那群点。`src/observer/sequence.js` 是观察这一段的节拍和状态机（不依赖 three.js，测试直接用），`main.js` 把真实的页面按屏幕四角做透视变换贴上去。
 
 ## 发布
 
@@ -50,4 +70,4 @@ GitHub Pages 从 `main` 的 `docs/` 目录发布。运行测试并构建后，�
 
 ## 素材
 
-人物使用 MakeHuman CC0 基础网格，详见 [素材署名](assets-src/CREDITS.md)。切口里面的人体 `public/models/anatomy.bin` 是 [Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy)（基于 BodyParts3D）的衍生作品，以 CC BY-SA 4.0 发布，署名见 [anatomy.LICENSE.txt](public/models/anatomy.LICENSE.txt)；这个许可只适用于该模型文件。渲染使用 [Three.js](public/third-party/three-LICENSE.txt)。
+人物使用 MakeHuman CC0 基础网格，详见 [素材署名](assets-src/CREDITS.md)。切口里面的人体 `public/models/anatomy.bin` 是 [Z-Anatomy](https://github.com/Z-Anatomy/Models-of-human-anatomy)（基于 BodyParts3D）的衍生作品，以 CC BY-SA 4.0 发布，署名见 [anatomy.LICENSE.txt](public/models/anatomy.LICENSE.txt)；这个许可只适用于该模型文件。显微镜和显示屏（`public/models/observer.glb`）由 `tools/blender/build_observer.py` 从头生成，是本项目原创，没有外来素材。渲染使用 [Three.js](public/third-party/three-LICENSE.txt)。

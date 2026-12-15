@@ -32,6 +32,9 @@ export const TUNE_DEFAULTS = {
   // 切口里面：虚拟解剖（anatomy.js）。前四个即时生效，其余的烘在切口贴图里，改了自动重烘
   anatRelief: 2.4, anatSheen: 1, anatAmb: 0.26, anatEdge: 1,
   anatFiber: 1, anatCells: 1, anatIso: 1, anatJade: 0.55, anatFat: 1, anatBone: 1, anatVar: 0.18, anatWall: 1, anatGut: 1,
+  // 观察（THE OBSERVER）：选中的切片被送到显微镜下，屏幕上出现下一页
+  obsSeconds: 9, obsExposure: 1.3, obsKey: 1, obsAmb: 1, obsEnv: 1, obsLamp: 1, obsLine: 1, obsShadow: 1, obsAO: 1, obsSeam: 1, obsLit: 0, obsRim: 1, obsHaze: 1, obsPlan: 1,
+  screenBright: 1, screenGlass: 1, screenStandby: 1, screenMarks: 1,
 };
 
 export const tune = { values: { ...TUNE_DEFAULTS }, cams: [], layout: {}, text: {}, copy: {} };

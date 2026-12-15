@@ -13,13 +13,17 @@ import { buildPoints } from './points.js';
 import { buildRoom } from './room.js';
 import { makePost } from './post.js';
 import { SEG, CUT, chapterAt, clamp01, lerp, sstep, within, setPace } from './timeline.js';
+import { loadObserver, makeObserver, CAMS as OBS_CAMS } from './observer.js';
+import { TOTAL as OBS_BEATS } from '../observer/sequence.js';
 
 const FIG_RY = Math.PI / 2;                       // 人朝东坐。镜头从头到尾都在他的左前方（东北）
 const FIG_POS = new THREE.Vector3(-4.4, 0, -1.2); // 人在房间里的位置（房间局部坐标）：靠着西面的玻璃，城市在他身后脚下
 const K = 480;                                    // 重组出来的人放大多少倍（坐高约 600 米）
 const SLICES = 9;
+// 显微镜（THE OBSERVER）立在巨人的东面：切片被抽出来时本来就是往东滑的，顺着走下去就到了
+const OBS_AT = new THREE.Vector3(HOME.x + 4600, 0, HOME.z + 370);
 
-export async function createWorld(host, { quality, tune = {}, defaults = {}, reduce = false, onState = () => {}, onProgress = () => {}, onSlices = () => {}, onSelect = () => {}, onLost = () => {}, onPace = () => {} } = {}) {
+export async function createWorld(host, { quality, tune = {}, defaults = {}, reduce = false, onState = () => {}, onProgress = () => {}, onSlices = () => {}, onSelect = () => {}, onLost = () => {}, onPace = () => {}, onObserver = () => {} } = {}) {
   const TN = { ...defaults, ...tune, cams: [...(tune.cams || [])] };
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', alpha: false });
   if (!renderer.capabilities.isWebGL2) throw new Error('webgl2');
@@ -29,7 +33,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
   renderer.info.autoReset = false;
   host.prepend(renderer.domElement); renderer.domElement.setAttribute('aria-hidden', 'true');
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#010203');
-  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 16000);
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 16000); camera.layers.enable(1);   // 第 1 层：显微镜上不投影的东西（玻璃、地面的光、电子束）
 
   // ---------- 城市和人物一起准备 ----------
   const R = rng(77);
@@ -100,23 +104,35 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     [SEG.slice[1], GL(660, 578, 3040), GL(-34, 294, 48), 19.1],
     [1.0, GL(632, 548, 3210), GL(-36, 294, 45), 18.3],
   ];
-  let keys = [];
-  function rebuildKeys() {
-    keys = keys0.map((k) => ({ t: k[0], v: [...k[1], ...k[2], k[3]] }));
-    for (const [u, cp, ct, fv] of TN.cams || []) {   // Direct 里存下的镜头：[剧情时间, 位置, 看向, 视野角（可省）]
-      const i = keys.findIndex((k) => Math.abs(k.t - u) < 0.006);
-      if (i >= 0) keys[i] = { t: keys[i].t, v: [...cp, ...ct, fv ?? keys[i].v[6]], custom: true };
-      else { keys.push({ t: u, v: [...cp, ...ct, fv ?? camAtRaw(u, keys)[6]], custom: true }); keys.sort((a, b) => a.t - b.t); }
+  // 两条镜头轨：keys 是主时间轴（剧情时间 0…1）；okeys 是切片被送去观察的那一段（进度 0…1，在 Direct 里记作剧情时间 1…2）
+  let keys = [], okeys = [], obsFrom = null;
+  function buildTrack(base, cams) {
+    const ks = base.map((k) => ({ t: k[0], v: [...k[1], ...k[2], k[3]] }));
+    for (const [u, cp, ct, fv] of cams) {   // Direct 里存下的镜头：[剧情时间, 位置, 看向, 视野角（可省）]
+      const i = ks.findIndex((k) => Math.abs(k.t - u) < 0.006);
+      if (i >= 0) ks[i] = { t: ks[i].t, v: [...cp, ...ct, fv ?? ks[i].v[6]], custom: true };
+      else { ks.push({ t: u, v: [...cp, ...ct, fv ?? camAtRaw(u, ks)[6]], custom: true }); ks.sort((a, b) => a.t - b.t); }
     }
     // 每个分量的切线：保形（单调）三次插值，穿过关键帧时不停顿，也不会来回摆
-    const n = keys.length;
+    const n = ks.length;
     for (let i = 0; i < n; i++) {
-      keys[i].m = keys[i].v.map((_, c) => {
+      ks[i].m = ks[i].v.map((_, c) => {
         if (i === 0 || i === n - 1) return 0;
-        const d0 = (keys[i].v[c] - keys[i - 1].v[c]) / (keys[i].t - keys[i - 1].t), d1 = (keys[i + 1].v[c] - keys[i].v[c]) / (keys[i + 1].t - keys[i].t);
+        const d0 = (ks[i].v[c] - ks[i - 1].v[c]) / (ks[i].t - ks[i - 1].t), d1 = (ks[i + 1].v[c] - ks[i].v[c]) / (ks[i + 1].t - ks[i].t);
         return d0 * d1 <= 0 ? 0 : (2 * d0 * d1) / (d0 + d1);
       });
     }
+    return ks;
+  }
+  function rebuildKeys() {
+    const cams = TN.cams || [];
+    keys = buildTrack(keys0, cams.filter((c) => c[0] <= 1.0005));
+    if (!observer) { okeys = []; return; }
+    // 观察：从抽出切片时的镜头出发（没有的话用一个差不多的），经过几个机位，最后正对屏幕、页面恰好占满窗口
+    const add = (p) => [p[0] + OBS_AT.x, p[1] + OBS_AT.y, p[2] + OBS_AT.z], end = observer.screen.endView();
+    const from = obsFrom || [0, add([-4300, 330, -1900]), add([-3700, 300, -300]), 30];
+    const base = [from, ...OBS_CAMS.map(([b, cp, ct, fv]) => [b / OBS_BEATS, add(cp), add(ct), fv]), [1, add(end.pos.toArray()), add(end.look.toArray()), end.fov]];
+    okeys = buildTrack(base, cams.filter((c) => c[0] > 1.0005 && c[0] < 1.9995).map((c) => [c[0] - 1, c[1], c[2], c[3]]));
   }
   function camAtRaw(t, ks) {
     let i = 0; while (i < ks.length - 2 && t > ks[i + 1].t) i++;
@@ -129,6 +145,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
   // 夜空：近黑，地平线上一层很薄的青绿色余光。不要灰蒙蒙的（太亮、太灰），也不要蓝色
   const NIGHT = { glow: C(.021, .046, .046), hor: C(.006, .018, .025), fog: C(.005, .014, .017), zen: C(.0007, .002, .003) };
   const DATA = { glow: C(.006, .02, .017), hor: C(.006, .016, .014), fog: C(.003, .008, .007), zen: C(.0008, .003, .0028) };
+  let observer = null;
   function retune(patch = {}) {
     Object.assign(TN, patch); if (patch.cams) TN.cams = patch.cams.map((c) => [c[0], [...c[1]], [...c[2]], ...(c[3] != null ? [c[3]] : [])]);
     post.grade.uniforms.uGrain.value = reduce ? TN.grain * 0.5 : TN.grain; post.grade.uniforms.uVig.value = TN.vignette; post.grade.uniforms.uTint.value = TN.tint;
@@ -159,11 +176,13 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     }
     giant.setDrop(TN.dropFirst ? 1 : 0); giant.setGlass(TN); hitT = giant.impacts().map((c) => SEG.slice[0] + c * CUT * (SEG.slice[1] - SEG.slice[0]));
     if (setPace(TN.glassPace, TN.morphPace, TN.spreadPace, TN.exitPace)) onPace();
+    observer?.retune(TN);
     shadowDirty = true; rebuildKeys(); resize(); apply(T);
   }
 
   // ---------- 时间轴 ----------
   let scanNow = -1e5, camDist = 1e4, hitT = [];
+  let expoBase = 1, O = 0, watch = -1, fovObs = 30;   // O：观察那一段的进度；watch：送去观察的是哪一片（−1 = 没有）
   let T = 0, override = null, focus = -1, hover = -1, time = reduce ? 31.4 : 0, dirty = true, last = performance.now();
   const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3(), tgtNow = new THREE.Vector3(); let fovNow = 32, framing = 0;
   const depth = fig.boxAll.max.z - fig.boxAll.min.z;
@@ -199,7 +218,9 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     giant.layout(sep * TN.sliceGap, sep * TN.sliceShear, cut, sstep(0, 0.45, after), lerp(1, Math.min(1, TN.sliceGlass), sstep(0.04, 0.4, after)));
     // 画面
     const inCity = sstep(SEG.exit[0], SEG.exit[1], t), inData = sstep(SEG.scan[0], SEG.scan[1], t);
-    renderer.toneMappingExposure = TN.exposure * lerp(lerp(1.0, 1.55, inCity), 1.05, inData);
+    expoBase = TN.exposure * lerp(lerp(1.0, 1.55, inCity), 1.05, inData); renderer.toneMappingExposure = expoBase;
+    if (t > 0.8) needObserver();
+    if (observer) observer.group.visible = t > 0.93;   // 显微镜在东面，前面的镜头都背对着它；城市还在的时候干脆不画
     // 泛光只留给真正亮的东西：塔冠、少数热窗、车流。不用它给整座城市蒙一层光
     post.bloom.strength = TN.bloom * lerp(lerp(0.3, 0.28, inCity), 0.5, inData);
     post.bloom.threshold = lerp(lerp(1.0, 0.84, inCity), 0.78, inData);
@@ -213,6 +234,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
   function resize() {
     const w = host.clientWidth || 1, h = host.clientHeight || 1; VW = w; VH = h; dirty = true;
     renderer.setSize(w, h, false); post.setSize(w, h); camera.aspect = w / h;
+    if (observer) { observer.screen.setAspect(w / h); rebuildKeys(); }
   }
   const ro = new ResizeObserver(resize); ro.observe(host);
 
@@ -226,10 +248,10 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
   // 玻璃本身的位置仍然是时间轴的纯函数；往回滚、跳转（一帧走得太远）都不触发
   // hitT（落地的剧情时间）随「玻璃」的滑块变，在 retune() 里算
   const hitAt = giant.impacts().map(() => -1e9), ages = hitAt.map(() => 99); let hitPrevT = 0;
+  function loop(now) { raf = requestAnimationFrame(loop); frame(now); }
   function frame(now) {
-    raf = requestAnimationFrame(frame);
-    const dt = Math.min(0.1, (now - last) / 1000); last = now;
-    if (!onScreen || document.hidden) return;
+    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;   // 不许是负数：阻尼的系数会变成负的，镜头一帧就飞到无穷远
+    if (!onScreen || document.hidden || paused) return;
     if (!reduce) time += dt;
     city.uniforms.uTime.value = time; post.grade.uniforms.uTime.value = time;
     const dT = T - hitPrevT;
@@ -242,6 +264,12 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
       if (a < 1.6) { const e = Math.exp(-a * 5.5) * (0.7 + 0.3 * j / Math.max(1, hitAt.length - 1)); shX += e * Math.sin(a * 44); shZ += e * Math.sin(a * 31 + 1.3); }
     });
     giant.hits(ages);
+    // 观察：这一刻整台显微镜的样子（进度 O 的纯函数）
+    const watching = watch >= 0 && !!observer; let op = null;
+    if (observer && observer.group.visible) {
+      renderer.toneMappingExposure = expoBase * lerp(1, TN.obsExposure, watching ? sstep(0, 0.2, O) : 0);
+      op = observer.apply(watching ? O : 0, time, renderer.toneMappingExposure);
+    }
     // 停在切面上时：悬停和选中
     const rest = T > 0.955 && !override;
     if (!rest || focus >= 0 || mouse.x > 5) {
@@ -254,7 +282,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
       if (h !== hover) { hover = h; dirty = true; }
       host.style.cursor = h >= 0 ? 'pointer' : '';
     }
-    if (!rest && focus >= 0) setFocus(-1);
+    if (!rest && focus >= 0 && !(watching && T > 0.955)) setFocus(-1);
     let fp = null, ft = null, moving = false, isolated = 0;
     giant.slabs.forEach((s, i) => {
       const tg = i === focus ? 1 : i === hover ? 0.12 : 0; const d = tg - s.hv;
@@ -262,7 +290,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
       s.group.position.z = s.baseZ + s.hv * depth * 1.12;
       s.mat.uniforms.uHover.value = Math.min(1, s.hv * 6);
       const others = focus >= 0 ? focus : hover;
-      const dimT = others >= 0 && i !== others ? (focus >= 0 ? TN.inactiveDim : 0.7) : 1;
+      const dimT = others >= 0 && i !== others ? (focus >= 0 ? lerp(TN.inactiveDim, 0.5, watching ? sstep(0.02, 0.2, O) : 0) : 0.7) : 1;
       const dim = s.mat.uniforms.uDim;
       dim.value += (dimT - dim.value) * (reduce ? 1 : Math.min(1, dt * 6));
       s.group.visible = dim.value > .012;
@@ -271,11 +299,21 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
         v3.set((s.a + s.b) / 2 + s.group.position.x, s.center.y, s.center.z + s.group.position.z); giant.group.localToWorld(v3);
         ft = v3.clone(); fp = v3.clone().addScaledVector(worldX, giant.half * K * 5.1).addScaledVector(worldZ, giant.half * K * 0.9); fp.y += 60;
       }
+      if (i === watch && watching) {
+        // 被送走的那一片：在它被抽出来的位置上，再乘上显微镜给的刚体运动（世界坐标里的平移和翻转）
+        const W = observer.motion(op);
+        s.group.matrixAutoUpdate = false; s.group.matrix.copy(Ginv).multiply(W).multiply(G).multiply(tmpM.makeTranslation(s.group.position.x, 0, s.baseZ + depth * 1.12)); s.group.matrixWorldNeedsUpdate = true;
+        observer.shadowOf(tmpM.copy(W).multiply(tmpM2.makeTranslation(slide0.x, slide0.y + observer.meta.slide.size / 2, slide0.z)), op.fly > 0.5);
+        if (O > 0 && O < 1) moving = true;
+      }
     });
     giant.isolate(sstep(.14,.87,isolated));
     // 镜头：跟着时间轴，带一点阻尼和指针视差
     par.lerp(mouse.x > 5 || reduce ? v3b.set(0, 0, 0) : mouse, 1 - Math.exp(-dt*2.45));
-    const tp = fp || v3.copy(camPos), tt = ft || camTgt, k = snapNext || reduce ? 1 : 1-Math.exp(-dt*(fp || focusWas ? 5.7 : 21.4));
+    let tp = fp || v3.copy(camPos), tt = ft || camTgt, rate = fp || focusWas ? 5.7 : 21.4;
+    if (watching && override) { tp = v3.copy(camPos); tt = camTgt; fovGoal = fovNow; rate = 21.4; }
+    else if (watching && okeys.length) { const c = camAtRaw(O, okeys); tp = v3.set(c[0], c[1], c[2]); tt = v3c.set(c[3], c[4], c[5]); fovGoal = c[6]; rate = O >= 1 ? 34 : 14; }
+    const k = snapNext || reduce ? 1 : 1 - Math.exp(-dt * rate);
     if (camera.position.distanceToSquared(tp) > 1e-7 || tgtNow.distanceToSquared(tt) > 1e-7) moving = true;
     camera.position.lerp(tp, k); tgtNow.lerp(tt, k); snapNext = false;
     if (!fp && focusWas && camera.position.distanceToSquared(tp) < 4) focusWas = false;
@@ -291,19 +329,27 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     framing = fp || focusWas ? lerp(framing,goal,k) : goal;
     const lens = fp || focusWas ? framing / Math.max(.01,camera.position.distanceTo(tgtNow)) : tan;
     camera.fov = Math.min(101, 2*Math.atan(lens)*180/Math.PI);
+    if (watching) { fovObs += (fovGoal - fovObs) * k; camera.fov = fovObs; }   // 观察时视野角直接取关键帧：最后一帧必须分毫不差
     camera.updateProjectionMatrix();
     camera.lookAt(tgtNow);
-    if (!reduce && !fp) { const amt = TN.parallax * Math.min(1, dist / 40) * Math.min(1, camera.fov / 32); camera.rotateY(-par.x * 0.012 * amt); camera.rotateX(par.y * 0.008 * amt); }
+    if (!reduce && !fp && !watching) { const amt = TN.parallax * Math.min(1, dist / 40) * Math.min(1, camera.fov / 32); camera.rotateY(-par.x * 0.012 * amt); camera.rotateX(par.y * 0.008 * amt); }
     if (shX || shZ) { camera.rotateX(shX * 0.0056 * TN.shake); camera.rotateZ(shZ * 0.0019 * TN.shake); }   // 落地那一震：上下一顿，带一点侧倾
     if (shadowDirty) { renderer.shadowMap.needsUpdate = true; shadowDirty = false; }
+    observer?.render();
     if (!reduce || dirty || moving) { renderer.info.reset(); post.composer.render(); dirty = false; }
     // 切片的编号（页面元素，由 main.js 摆放）
-    if (rest) {
+    if (rest && !watching) {
       camera.updateMatrixWorld();
       giant.slabs.forEach((s, i) => { v3.set((s.a + s.b) / 2 + s.group.position.x, fig.boxAll.max.y + 0.05, giant.cz + s.group.position.z); giant.group.localToWorld(v3).project(camera); labelPos[i].x = (v3.x * 0.5 + 0.5) * VW; labelPos[i].y = (-v3.y * 0.5 + 0.5) * VH; });
       onSlices({ show: true, pos: labelPos, hover, focus, ids: giant.shown });
     } else if (labelsOn) onSlices({ show: false, pos: labelPos, hover: -1, focus: -1 });
-    labelsOn = rest;
+    labelsOn = rest && !watching;
+    // 屏幕上那一页的四个角落在窗口的哪里（main.js 用它把真实的页面贴上去）
+    if (watching) {
+      camera.updateMatrixWorld(); const pts = observer.corners(); let front = true;
+      const quad = pts.map((p) => { if (v3.copy(p).applyMatrix4(camera.matrixWorldInverse).z > -1) front = false; v3.copy(p).project(camera); return [(v3.x * 0.5 + 0.5) * VW, (-v3.y * 0.5 + 0.5) * VH]; });
+      onObserver({ o: O, quad, front, clear: front && !observer.blocked(camera.position, pts), pose: op });
+    }
     // 自适应画质：持续掉帧就降低分辨率
     fAcc += dt; frames++;
     if (frames >= 40) {
@@ -312,7 +358,7 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
       else slow = 0;
     }
   }
-  let focusWas = false, labelsOn = false, shadowDirty = true, pointerChanged = true;
+  let paused = false, focusWas = false, labelsOn = false, shadowDirty = true, pointerChanged = true;
   function pointerAt(e) {
     const b = host.getBoundingClientRect();
     return new THREE.Vector2(((e.clientX-b.left)/b.width)*2-1, 1-((e.clientY-b.top)/b.height)*2);
@@ -322,14 +368,49 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     mouse.copy(pointerAt(e)); pointerChanged = true;
   });
   host.addEventListener('pointerleave', () => mouse.set(9, 9));
-  function setFocus(i) { if (i === focus) return; focus = i; if (i >= 0) { hover = -1; focusWas = true; } dirty = true; onSelect(i); }
+  function setFocus(i) { if (i === focus) return; if (watch >= 0 && i !== watch) release(); focus = i; if (i >= 0) { hover = -1; focusWas = true; } dirty = true; onSelect(i); }
   renderer.domElement.addEventListener('click', e => {
-    if (T <= .955 || override) return;
+    if (T <= .955 || override || watch >= 0) return;
     if (focus >= 0) return setFocus(-1);
     ray.setFromCamera(pointerAt(e),camera);
     const i = giant.pick(ray);
     if (i >= 0) setFocus(i);
   });
+
+  // ---------- 观察（THE OBSERVER） ----------
+  const G = new THREE.Matrix4(), Ginv = new THREE.Matrix4(), tmpM = new THREE.Matrix4(), tmpM2 = new THREE.Matrix4(), slide0 = new THREE.Vector3(), v3c = new THREE.Vector3(); let fovGoal = 30;
+  // 把第 i 片送去观察。instant：不是从抽出切片的镜头接过来的（Direct 直接跳到这一段），起点的镜头现算
+  function observe(i, instant = false) {
+    const s = giant.slabs[i]; if (!observer || !s || s.gone || watch >= 0 || T <= 0.955) return false;
+    if (focus !== i) setFocus(i);
+    giant.group.updateMatrixWorld(true); G.copy(giant.group.matrixWorld); Ginv.copy(G).invert();
+    slide0.set((s.a + s.b) / 2 + s.group.position.x, 0, giant.cz + s.baseZ + depth * 1.12).applyMatrix4(G);   // 它下沿的中点
+    observer.route(slide0);
+    const cap = s.caps[s.caps.length - 1]?.material.uniforms;                                                 // 朝着镜头的那个切口
+    observer.screen.setSection(cap?.uTex?.value || null, cap?.uMask?.value || null);
+    if (instant) {
+      s.hv = 1; const c = new THREE.Vector3((s.a + s.b) / 2 + s.group.position.x, s.center.y, s.center.z + s.baseZ + depth * 1.12).applyMatrix4(G);
+      const e = c.clone().addScaledVector(worldX, giant.half * K * 5.1).addScaledVector(worldZ, giant.half * K * 0.9); e.y += 60;
+      obsFrom = [0, e.toArray(), c.toArray(), 30]; fovObs = 30;
+    } else { obsFrom = [0, camera.position.toArray(), tgtNow.toArray(), camera.fov]; fovObs = camera.fov; }
+    fovGoal = fovObs; watch = i; O = 0; rebuildKeys(); dirty = true; return true;
+  }
+  function release() {
+    if (watch < 0) return;
+    const s = giant.slabs[watch]; s.group.matrixAutoUpdate = true; s.group.quaternion.identity(); s.group.position.y = 0;
+    observer?.shadowOf(tmpM, false); watch = -1; O = 0; obsFrom = null; focusWas = true; dirty = true; rebuildKeys();
+  }
+  // 显微镜不在开场的必经之路上：快滚到切面时才去取（约 8 MB），取到之前「置于镜下」不亮
+  let obsP = null;
+  function needObserver() {
+    return (obsP ||= loadObserver(import.meta.env.BASE_URL + 'models/').then(async (model) => {
+      const ob = makeObserver(model, { renderer, city, shared, anchor: OBS_AT, low: quality.low });
+      scene.add(ob.group, ob.track); ob.screen.setAspect(camera.aspect); ob.retune(TN);
+      ob.group.visible = ob.track.visible = true; ob.apply(0.75, time, 1); ob.render();        // 着色器、深度图、屏幕的内容都先走一遍
+      try { await renderer.compileAsync(scene, camera); } catch { /* 编译不了就等第一次用到时再编 */ }
+      ob.apply(0, time, 1); ob.track.visible = false; observer = ob; rebuildKeys(); apply(T); return ob;
+    }).catch((e) => { console.warn('observer', e); return null; }));
+  }
 
   // 显卡把画面收回去的时候（切换显卡、内存吃紧）：等它还回来就重新载入，免得停在一张黑屏上
   renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); cancelAnimationFrame(raf); onLost(); });
@@ -345,24 +426,30 @@ export async function createWorld(host, { quality, tune = {}, defaults = {}, red
     [room.group.visible, giant.group.visible, pts.points.visible] = vis; giant.fx.forEach((b) => (b.visible = false)); }
   apply(0);
   onProgress(1, '');
-  raf = requestAnimationFrame(frame);
+  raf = requestAnimationFrame(loop);
 
   return {
     canvas: renderer.domElement, camera, renderer, scene, city, giant, room, roomFig, slices: SLICES,
     stats: () => ({ fps: +fps.toFixed(1), dpr: +PR.toFixed(2), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, points: pts.count, ...renderer.info.memory }),
     setT(t) { T = clamp01(t); apply(T); },
-    get t() { return T; }, storyT: () => T,
+    get t() { return T; }, storyT: () => (watch >= 0 ? 1 + O : T),   // Direct 里，观察那一段记作剧情时间 1…2
+    // 观察：needObserver() 取模型；observe(i) 开始；setO(进度)；release() 放回去
+    needObserver, get observer() { return observer; }, observe, release, get watching() { return watch; },
+    setO(o) { O = clamp01(o); dirty = true; }, get o() { return O; },
+    step(n = 1) { for (let i = 0; i < n; i++) frame(Math.max(last, performance.now()) + 16.7); },   // 开发用：不等浏览器，立刻走几帧（面板在后台时动画帧很慢）
+    pause(v) { paused = !!v; last = performance.now(); dirty = true; },   // 页面盖住了整个画面：不用再画
+    specimen: (size) => observer?.screen.image(size), setLayout: (l) => observer?.screen.setLayout(l),
     snap() { snapNext = true; dirty = true; },
     focus: setFocus, get focused() { return focus; },
     // Direct 用：v = [位置, 看向, 视野角（可省）]，null 回到时间轴上的镜头
     view(v) { override = v ? [...v[0], ...v[1], v[2] ?? fovNow] : null; apply(T); snapNext = true; },
     getView() { return [camera.position.toArray().map((x) => +x.toFixed(3)), tgtNow.toArray().map((x) => +x.toFixed(3)), +fovNow.toFixed(2)]; },
     // 时间轴上的镜头（override 之外）：给 Direct 显示「这一刻」的取景
-    timelineView(t = T) { const c = camAtRaw(t, keys); return [c.slice(0, 3), c.slice(3, 6), c[6]]; },
+    timelineView(t = watch >= 0 ? 1 + O : T) { const c = t > 1.0005 && okeys.length ? camAtRaw(t - 1, okeys) : camAtRaw(Math.min(1, t), keys); return [c.slice(0, 3), c.slice(3, 6), c[6]]; },
     capture(maxW = 960) { post.composer.render(); const src = renderer.domElement, k = Math.min(1, maxW / src.width), c = document.createElement('canvas'); c.width = Math.round(src.width * k); c.height = Math.round(src.height * k); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c; },
     pick(x, y) { const b = host.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2(((x - b.left) / b.width) * 2 - 1, -((y - b.top) / b.height) * 2 + 1), camera); return giant.group.visible ? giant.pick(ray) : -1; },
     get tune() { return TN; }, retune,
-    get keys() { return keys.map((k) => ({ t: k.t, pos: k.v.slice(0, 3), look: k.v.slice(3, 6), fov: k.v[6], custom: !!k.custom })); },
+    get keys() { return [...keys.map((k) => ({ t: k.t, pos: k.v.slice(0, 3), look: k.v.slice(3, 6), fov: k.v[6], custom: !!k.custom })), ...(watch >= 0 ? okeys.slice(1) : []).map((k) => ({ t: 1 + k.t, pos: k.v.slice(0, 3), look: k.v.slice(3, 6), fov: k.v[6], custom: !!k.custom }))]; },
     dispose() { cancelAnimationFrame(raf); ro.disconnect(); renderer.dispose(); },
   };
 }

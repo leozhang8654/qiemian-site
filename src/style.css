@@ -28,7 +28,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .stage{position:relative;height:100%;overflow:hidden;background:var(--bg)}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 /* 跳到很远的章节时，画面先暗下去再亮起来 */
-.veil{position:absolute;inset:0;z-index:4;background:var(--bg);opacity:0;pointer-events:none;transition:opacity .32s linear}
+.veil{position:absolute;inset:0;z-index:12;background:var(--bg);opacity:0;pointer-events:none;transition:opacity .32s linear}
 .veil.is-on{opacity:1}
 
 .top{position:absolute;z-index:6;left:var(--pad);right:var(--pad);top:calc(env(safe-area-inset-top) + clamp(10px,1.6vw,22px));display:flex;align-items:center;justify-content:space-between;gap:16px}
@@ -84,6 +84,29 @@ body.is-directing .chips{display:flex}
 .slice-note.is-on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease)}
 .slice-note__no{font:900 clamp(4rem,2rem + 6vw,8rem)/1 var(--serif);letter-spacing:.02em}
 .slice-note__of{font:300 var(--t-l)/1 var(--mono);color:var(--mut);letter-spacing:.1em}
+.slice-note__nav{display:flex;flex-direction:column;align-items:flex-start;margin-top:.6rem}
+/* 主要的那个动作：前面一小段玉色的线 */
+.link--go{display:inline-flex;align-items:center;gap:.9em;opacity:1}
+.link--go::before{content:"";width:1.6rem;height:1px;background:var(--jade);transition:width var(--d) var(--ease)}
+.link--go:hover::before,.link--go:focus-visible::before{width:2.6rem}
+.link--go::after{left:calc(1.6rem + .9em + 2px)}
+.link[disabled]{opacity:.38;cursor:default}
+.link[disabled]::after{display:none}
+
+/* 观察：切片被送到显微镜下。平时的界面退下去，只留一行字和「跳过」 */
+.next{position:absolute;left:0;top:0;z-index:8;width:100%;height:100%;border:0;background:var(--bg);opacity:0;pointer-events:none;transform-origin:0 0;backface-visibility:hidden}
+.next[hidden]{display:none}
+.next.is-flying{will-change:transform,opacity}
+.next.is-live{opacity:1;pointer-events:auto;transform:none}
+.observer{position:absolute;z-index:9;left:var(--pad);right:var(--pad);bottom:calc(var(--pad) + env(safe-area-inset-bottom));display:flex;align-items:flex-end;justify-content:space-between;gap:24px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--d) var(--ease),visibility 0s var(--d)}
+.observer__text{max-width:min(30rem,70vw)}
+.observer__nav{display:flex;gap:clamp(14px,2.2vw,34px)}
+body.is-observing .observer{opacity:1;visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease)}
+body.is-observing.is-arriving .observer,body.is-observing.is-arrived .observer{opacity:0;visibility:hidden;pointer-events:none}
+body.is-observing :is(.caption,.chapters,.end,.labels,.slice-note,.top__nav,.hint,.bar){opacity:0!important;visibility:hidden!important;pointer-events:none!important;transition:opacity var(--d) var(--ease),visibility 0s var(--d)}
+.top{transition:opacity var(--d) var(--ease)}
+body.is-arriving .top,body.is-arrived .top{opacity:0;pointer-events:none}
+body.is-arrived .top{visibility:hidden}
 
 .end{position:absolute;z-index:5;left:50%;bottom:calc(var(--pad) + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:2px;opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--d) var(--ease),visibility 0s var(--d)}
 .end.is-on{opacity:1;visibility:visible;pointer-events:auto;transition:opacity var(--d) var(--ease)}
